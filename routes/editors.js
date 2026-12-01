@@ -296,6 +296,25 @@ async function deleteFactCheckReport(req, res) {
 }
 
 async function postRefreshTopics(req, res) {
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no"); // Wyłącza buforowanie strumienia w Nginx
+  res.flushHeaders();
+
+  const sendEvent = (payload) => {
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    }
+  };
+
+  // Co 5 sekund podtrzymujemy połączenie z Nginx, aby zapobiec 504 Gateway Time-out
+  const keepAliveTimer = setInterval(() => {
+    if (!res.writableEnded) {
+      res.write(": ping\n\n");
+    }
+  }, 5000);
+
   try {
     const { fetchAndSaveDailyTopics } = require("../tools/aiNewsService");
 
@@ -304,18 +323,28 @@ async function postRefreshTopics(req, res) {
       `[MODERACJA AI] Użytkownik ${req.dbUser.name} zlecił ręczne wyczyszczenie i odświeżenie Przeglądu Dnia.`,
     );
 
+    sendEvent({
+      status: "progress",
+      message:
+        "Wyczyszczono stare wpisy. Trwa przeszukiwanie najnowszych wiadomości przez AI (może to potrwać do 60–90 s)...",
+    });
+
     const result = await fetchAndSaveDailyTopics(true);
 
-    return res.json({
-      success: true,
+    clearInterval(keepAliveTimer);
+    sendEvent({
+      status: "success",
       count: result?.count || 0,
       message: `Przegląd dnia został zaktualizowany. Pobrano ${result?.count || 0} nowych wydarzeń.`,
     });
+    return res.end();
   } catch (err) {
+    clearInterval(keepAliveTimer);
     console.error("Błąd ręcznego odświeżania tematów AI:", err);
-    return res
-      .status(500)
-      .send("Wewnętrzny błąd serwera podczas generowania nowego przeglądu dnia.");
+    sendEvent({
+      status: "error",
+      error: "Wewnętrzny błąd serwera podczas generowania nowego przeglądu dnia.",
+    });
+    return res.end();
   }
 }
-

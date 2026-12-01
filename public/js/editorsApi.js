@@ -288,7 +288,7 @@ window.executeRefreshDailyTopics = async function (buttonElement) {
       loaderHeading.innerText = "🤖 Aktualizacja Przeglądu Dnia";
     if (loaderText)
       loaderText.innerText =
-        "Trwa czyszczenie bazy oraz wyszukiwanie najświeższych wydarzeń z Polski i ze świata. Może to potrwać kilkanaście sekund...";
+        "Trwa czyszczenie bazy oraz wyszukiwanie najświeższych wydarzeń z Polski i ze świata. Proszę nie zamykać strony...";
     loadingModal.style.display = "flex";
   }
 
@@ -301,24 +301,61 @@ window.executeRefreshDailyTopics = async function (buttonElement) {
       },
     });
 
-    if (loadingModal) loadingModal.style.display = "none";
+    if (!response.ok) {
+      if (loadingModal) loadingModal.style.display = "none";
+      const rawErr = await response.text();
+      const cleanErr =
+        response.status === 504
+          ? "Przekroczono czas oczekiwania serwera (504). Odśwież stronę za chwilę, aby sprawdzić czy zadania w tle zakończyły pracę."
+          : rawErr.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
 
-    if (response.ok) {
-      const data = await response.json();
       if (typeof window.Alert === "function") {
         await window.Alert(
-          data.message || "Przegląd dnia został pomyślnie odświeżony.",
-          "Aktualizacja AI",
-        );
-      }
-      window.location.reload();
-    } else {
-      const errText = await response.text();
-      if (typeof window.Alert === "function") {
-        await window.Alert(
-          `Nie udało się odświeżyć wydarzeń: ${errText}`,
+          `Nie udało się odświeżyć wydarzeń: ${cleanErr}`,
           "Błąd aktualizacji",
         );
+      }
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        const data = JSON.parse(line.replace("data: ", "").trim());
+
+        if (data.status === "progress" && loaderText && data.message) {
+          loaderText.innerText = data.message;
+        } else if (data.status === "error") {
+          if (loadingModal) loadingModal.style.display = "none";
+          if (typeof window.Alert === "function") {
+            await window.Alert(
+              `Nie udało się odświeżyć wydarzeń: ${data.error}`,
+              "Błąd aktualizacji",
+            );
+          }
+          return;
+        } else if (data.status === "success") {
+          if (loadingModal) loadingModal.style.display = "none";
+          if (typeof window.Alert === "function") {
+            await window.Alert(
+              data.message || "Przegląd dnia został pomyślnie odświeżony.",
+              "Aktualizacja AI",
+            );
+          }
+          window.location.reload();
+          return;
+        }
       }
     }
   } catch (err) {
