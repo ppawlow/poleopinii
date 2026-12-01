@@ -72,7 +72,7 @@ async function fetchFromOpenAI(prompt, systemInstruction = null) {
     response_format: { type: "json_object" },
   });
 
-  const content = JSON.parse(response.choices.message.content);
+  const content = JSON.parse(response.choices[0].message.content);
   const usage = response.usage || {
     prompt_tokens: 0,
     completion_tokens: 0,
@@ -128,8 +128,9 @@ async function fetchFromGemini(prompt, systemInstruction = null) {
                     "Ocena ważności wydarzenia w skali od 1 do 10 (gdzie: 1-3 to lokalne/mało istotne debaty; 4-6 to standardowe ustawy, dymisje, istotne konferencje; 7-9 to kluczowe reformy, kryzysy rządowe, umowy międzynarodowe; 10 to wydarzenia przełomowe o charakterze historycznym dla kraju).",
                 },
                 date: {
-                  type: "INTEGER",
-                  description: "Data dzienna zdarzenia",
+                  type: "STRING",
+                  description:
+                    "Dokładna data zdarzenia w formacie dd.mm.rrrr (wyłącznie bieżący rok)",
                 },
               },
               required: ["title", "summary", "importance", "date"],
@@ -158,69 +159,91 @@ async function fetchFromGemini(prompt, systemInstruction = null) {
   };
 }
 
-async function fetchAndSaveDailyTopics() {
+async function fetchAndSaveDailyTopics(forceReset = false) {
   try {
     console.log(
-      `[AI NEWS] Synchronizacja tematów dnia (${PROVIDER.toUpperCase()})...`,
+      `[AI NEWS] Synchronizacja tematów dnia (${PROVIDER.toUpperCase()})${forceReset ? " [PEŁNY RESET]" : ""}...`,
     );
+
+    if (forceReset) {
+      await TopicOfTheDay.deleteMany({});
+      console.log("[AI NEWS] Wyczyszczono całą kolekcję TopicOfTheDay.");
+    }
 
     const maxTopics = AI_CONFIG.MAX_TOPICS || 5;
 
     // --- DYNAMICZNE WYZNACZANIE SZTYWNYCH RAM CZASOWYCH (DZIŚ I WCZORAJ) ---
     const now = new Date();
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const currentYear = now.getFullYear();
 
     const dateToday = now.toLocaleDateString("pl-PL", {
       year: "numeric",
       month: "long",
       day: "numeric",
+      timeZone: "Europe/Warsaw",
     });
     const dateYesterday = yesterday.toLocaleDateString("pl-PL", {
       year: "numeric",
       month: "long",
       day: "numeric",
+      timeZone: "Europe/Warsaw",
     });
-    const dayOfWeek = now.toLocaleDateString("pl-PL", { weekday: "long" });
+    const dayOfWeek = now.toLocaleDateString("pl-PL", {
+      weekday: "long",
+      timeZone: "Europe/Warsaw",
+    });
 
-    // Mechanizm exclusion (ignorowanie istniejących tytułów)
-    const ignoredTitles = await getExistingTitles();
+    const ignoredTitles = forceReset ? [] : await getExistingTitles();
     let ignoreInstruction = "";
     if (ignoredTitles.length > 0) {
-      ignoreInstruction = `BEZWZGLĘDNIE POMIŃ i nie dubluj następujących tematów prasowych, ponieważ są już w bazie:\n- ${ignoredTitles.join("\n- ")}`;
+      ignoreInstruction = `\nBEZWZGLĘDNIE POMIŃ i nie dubluj następujących tematów prasowych, ponieważ są już w bazie:\n- ${ignoredTitles.join("\n- ")}`;
     }
 
-    const systemInstruction = `Działasz jako rzetelny redaktor agencji prasowej. Przygotowujesz przegląd dokładnie 5 najważniejszych, prawdziwych wydarzeń z ostatniej doby.
+    const systemInstruction = `Działasz jako rzetelny redaktor agencji prasowej. Dzisiejsza data to: ${dayOfWeek}, ${dateToday} (rok ${currentYear}).
+    Przygotowujesz przegląd 5–10 najważniejszych, prawdziwych wydarzeń wyłącznie z przedziału czasowego: ${dateYesterday} – ${dateToday}.
 
-    ZASADY WERYFIKACJI FAKTÓW:
-    - Opieraj się wyłącznie na rzeczywistych wynikach z narzędzia Google Search.
-    - Jeśli nie znajdziesz potwierdzenia jakiegoś wydarzenia w realnych serwisach informacyjnych z ostatniej doby, traktuj je jako niebyłe.
+    ZASADY WERYFIKACJI FAKTÓW I DAT:
+    - Opieraj się wyłącznie na rzeczywistych wynikach z narzędzia Google Search opublikowanych w roku ${currentYear} (${dateYesterday} lub ${dateToday}).
+    - Kategorycznie odrzucaj artykuły, archiwalia oraz rocznice wydarzeń z roku ${currentYear - 1} i lat wcześniejszych.
+    - Jeśli nie znajdziesz potwierdzenia w realnych serwisach informacyjnych, że wydarzenie miało miejsce w dniach ${dateYesterday}–${dateToday}, traktuj je jako niebyłe.
     - Kategorycznie zakazuję generowania fikcyjnych scenariuszy, rozejmów, przełomów naukowych czy traktatów, które nie miały miejsca w rzeczywistości.
 
     KRYTERIA SELEKCJI:
     - Wybieraj tematy o najwyższej wadze: geopolityka, kluczowe decyzje rządowe, makroekonomia, katastrofy o skali krajowej/globalnej.
-    - Odrzucaj: ciekawostki, premiery produktów, spekulacje oraz "ogólne" trendy bez konkretnego wydarzenia z dzisiaj.        
-    `;
+    - Odrzucaj: ciekawostki, premiery produktów, spekulacje oraz "ogólne" trendy bez konkretnego wydarzenia z dzisiaj lub wczoraj.`;
 
-    const prompt = `Przeszukaj najświeższe wiadomości z ostatniej doby i wybierz 5 - 10 najważniejszych, realnych wydarzeń na świecie i w kraju. 
+    const prompt = `Dzisiaj jest ${dayOfWeek}, ${dateToday}. Przeszukaj najświeższe wiadomości z Polski i ze świata opublikowane wyłącznie ${dateYesterday} lub ${dateToday} (rok ${currentYear}).
+    Wybierz 5–10 najważniejszych, realnych wydarzeń.
 
-    Zwróć dane jako obiekt JSON z kluczem 'topics', zawierający listę obiektów z polami 'title' (max 40 znaków), 'summary' (max 4 zdania po polsku) i 'importance' (liczba 1-10). Używaj polskich liter w standardzie utf-8.
+    Zwróć dane jako obiekt JSON z kluczem 'topics', zawierający listę obiektów z polami:
+    - 'title' (max 50 znaków),
+    - 'summary' (max 4 zdania po polsku, zacznij od daty dziennej w nawiasie, np. "(01.12) ..."),
+    - 'importance' (liczba 1-10),
+    - 'date' (dokładna data zdarzenia w formacie dd.mm.rrrr z roku ${currentYear}).
 
-    Upewnij się, że informacje są aktualne i prawdziwe. ${ignoreInstruction}`;
+    Używaj polskich liter w standardzie utf-8. Upewnij się, że informacje są aktualne i prawdziwe.${ignoreInstruction}`;
 
     let resultData;
     if (PROVIDER.toLowerCase() === "gemini") {
-      resultData = await fetchFromGemini(prompt);
+      resultData = await fetchFromGemini(prompt, systemInstruction);
     } else {
-      resultData = await fetchFromOpenAI(prompt);
+      resultData = await fetchFromOpenAI(prompt, systemInstruction);
     }
 
-    const { topics, tokens } = resultData; // Dane o tokenach są tu poprawnie pobierane
+    const { topics, tokens } = resultData;
 
     if (Array.isArray(topics) && topics.length > 0) {
-      // Zapis operacją bulkWrite z indeksem TTL
-      const newInsertedCount = await saveUniqueToDatabase(topics, maxTopics);
+      const freshTopics = topics.filter((t) => {
+        if (!t.date) return true;
+        return String(t.date).includes(String(currentYear));
+      });
 
-      // KRYTYCZNA POPRAWKA: Przywrócenie wyświetlania statystyk w konsoli serwera
+      const newInsertedCount = await saveUniqueToDatabase(
+        freshTopics,
+        maxTopics,
+      );
+
       console.log(
         `[AI NEWS] Przetworzono wpisy. Dodano nowych unikalnych dokumentów: ${newInsertedCount}. Zużycie tokenów -> In: ${tokens.input}, Out: ${tokens.output}, Total: ${tokens.total}`,
       );
@@ -230,11 +253,14 @@ async function fetchAndSaveDailyTopics() {
         session: { user: { email: `System-AI-${PROVIDER}` } },
       };
 
-      // Przywrócenie zapisu pełnego logu audytowego z tokenami do bazy MongoDB
       const logMessage = `[AI INTEGRACJA] Pomyślnie zsynchronizowano newsy (${PROVIDER.toUpperCase()}). Nowych unikalnych: ${newInsertedCount}. Zużycie tokenów -> In: ${tokens.input} | Out: ${tokens.output} | Total: ${tokens.total}`;
       await createLog(dummyReq, logMessage);
       await recordAiTokens(tokens);
+
+      return { success: true, count: newInsertedCount };
     }
+
+    return { success: false, count: 0 };
   } catch (err) {
     console.error(`[AI NEWS ERROR]:`, err);
     const dummyReq = {
@@ -245,6 +271,7 @@ async function fetchAndSaveDailyTopics() {
       dummyReq,
       `[AI BŁĄD] Nie udało się odświeżyć tematów. Powód: ${err.message}`,
     );
+    throw err;
   }
 }
 

@@ -253,3 +253,87 @@ window.executeEditorDeleteFactCheckReport = async function (reportId) {
     }
   }
 };
+
+/**
+ * Ręczne wyczyszczenie wszystkich tematów dnia i ponowne wygenerowanie ich przez AI
+ */
+window.executeRefreshDailyTopics = async function (buttonElement) {
+  if (buttonElement && buttonElement.dataset.loading === "true") return;
+
+  const message =
+    "Czy na pewno chcesz usunąć wszystkie dotychczasowe wydarzenia z Przeglądu Dnia i wygenerować nowe z ostatniej doby?";
+
+  const confirmed =
+    typeof window.Confirm === "function"
+      ? await window.Confirm(message, "Odświeżanie Przeglądu Dnia AI")
+      : confirm(message);
+
+  if (!confirmed) return;
+
+  if (buttonElement) {
+    buttonElement.dataset.loading = "true";
+    buttonElement.disabled = true;
+  }
+
+  const csrfToken = document
+    .querySelector('meta[name="csrf-token"]')
+    ?.getAttribute("content");
+
+  const loadingModal = document.getElementById("custom-loading-modal");
+  const loaderHeading = document.getElementById("loader-status-heading");
+  const loaderText = document.getElementById("loader-status-text");
+
+  if (loadingModal) {
+    if (loaderHeading)
+      loaderHeading.innerText = "🤖 Aktualizacja Przeglądu Dnia";
+    if (loaderText)
+      loaderText.innerText =
+        "Trwa czyszczenie bazy oraz wyszukiwanie najświeższych wydarzeń z Polski i ze świata. Może to potrwać kilkanaście sekund...";
+    loadingModal.style.display = "flex";
+  }
+
+  try {
+    const response = await fetch("/editors/topics/refresh", {
+      method: "POST",
+      headers: {
+        "X-CSRF-Token": csrfToken,
+        "X-Requested-With": "XMLHttpRequest",
+      },
+    });
+
+    if (loadingModal) loadingModal.style.display = "none";
+
+    if (response.ok) {
+      const data = await response.json();
+      if (typeof window.Alert === "function") {
+        await window.Alert(
+          data.message || "Przegląd dnia został pomyślnie odświeżony.",
+          "Aktualizacja AI",
+        );
+      }
+      window.location.reload();
+    } else {
+      const errText = await response.text();
+      if (typeof window.Alert === "function") {
+        await window.Alert(
+          `Nie udało się odświeżyć wydarzeń: ${errText}`,
+          "Błąd aktualizacji",
+        );
+      }
+    }
+  } catch (err) {
+    if (loadingModal) loadingModal.style.display = "none";
+    console.error("Błąd sieciowy podczas odświeżania tematów AI:", err);
+    if (typeof window.Alert === "function") {
+      await window.Alert(
+        "Wystąpił błąd połączenia z serwerem podczas generowania newsów.",
+        "Błąd sieci",
+      );
+    }
+  } finally {
+    if (buttonElement) {
+      buttonElement.dataset.loading = "false";
+      buttonElement.disabled = false;
+    }
+  }
+};

@@ -9,10 +9,13 @@ const { renderMessage } = require("../tools/pug2html");
 const { recordAiTokens } = require("../tools/analytics");
 module.exports = express.Router()
   .use(accessControl)
-  .use((req, res, next) => 
-    (req?.dbUser?.role === "editor") ? next() : res.status(403).send("Brak uprawnień")
+  .use((req, res, next) =>
+    req?.dbUser?.isEditor || req.dbUser.isAdmin
+      ? next()
+      : res.status(403).send("Brak uprawnień"),
   )
   .get("/", getMain)
+  .post("/topics/refresh", aiActionLimiter, postRefreshTopics)
   .use("/topics/:topicId", validateId("topicId"))
   .delete("/topics/:topicId", deleteTopic)
   .post("/topics/:topicId/generate-article", 
@@ -289,6 +292,30 @@ async function deleteFactCheckReport(req, res) {
     return res
       .status(500)
       .send("Wewnętrzny błąd serwera podczas usuwania raportu AI.");
+  }
+}
+
+async function postRefreshTopics(req, res) {
+  try {
+    const { fetchAndSaveDailyTopics } = require("../tools/aiNewsService");
+
+    await createLog(
+      req,
+      `[MODERACJA AI] Użytkownik ${req.dbUser.name} zlecił ręczne wyczyszczenie i odświeżenie Przeglądu Dnia.`,
+    );
+
+    const result = await fetchAndSaveDailyTopics(true);
+
+    return res.json({
+      success: true,
+      count: result?.count || 0,
+      message: `Przegląd dnia został zaktualizowany. Pobrano ${result?.count || 0} nowych wydarzeń.`,
+    });
+  } catch (err) {
+    console.error("Błąd ręcznego odświeżania tematów AI:", err);
+    return res
+      .status(500)
+      .send("Wewnętrzny błąd serwera podczas generowania nowego przeglądu dnia.");
   }
 }
 

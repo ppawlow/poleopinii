@@ -1,5 +1,7 @@
 extends layout
 
+include partials/editor-tools.pug
+
 block content
     .main-container
         aside.left-sidebar
@@ -34,8 +36,10 @@ block content
                     button#load-more-btn.action-btn(onclick="loadMorePosts()" style="border: 1px solid var(--border-input); color: var(--color-accent);") Pokaż więcej
 
         aside.right-sidebar
-            a.sidebar-item(href="/topics" style="text-decoration: none; color: inherit; margin-bottom: 12px; border-bottom: 2px solid var(--border-color); padding-bottom: 8px; display: flex; align-items: center; gap: 12px;")
-                i.fa-solid.fa-newspaper(style="color: var(--color-primary);")
-                span(style="font-weight: 700; color: var(--text-main); text-transform: uppercase; font-size: 14px; letter-spacing: 0.5px;") Przegląd dnia
+            div(style="margin-bottom: 12px; border-bottom: 2px solid var(--border-color); padding-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px;")
+                a.sidebar-item(href="/topics" style="text-decoration: none; color: inherit; padding: 4px 8px; display: flex; align-items: center; gap: 10px; flex: 1;")
+                    i.fa-solid.fa-newspaper(style="color: var(--color-primary);")
+                    span(style="font-weight: 700; color: var(--text-main); text-transform: uppercase; font-size: 14px; letter-spacing: 0.5px;") Przegląd dnia
+                +refreshTopicsBtn(false)
 
             include partials/news-feed.pug
