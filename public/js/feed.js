@@ -148,6 +148,28 @@ const COMMON_QUILL_MODULES = {
           fileInput.click();
         }
       },
+      link: function (value) {
+        if (!value) {
+          this.quill.format("link", false);
+          return;
+        }
+
+        const range = this.quill.getSelection(true);
+        if (!range || range.length === 0) {
+          if (typeof window.Alert === "function") {
+            window.Alert(
+              "Najpierw zaznacz w tekście fragment, który ma stać się odnośnikiem.",
+              "Wstawianie linku"
+            );
+          }
+          return;
+        }
+
+        const currentFormat = this.quill.getFormat(range);
+        const existingUrl = currentFormat.link || "https://";
+
+        window.openQuillLinkModal(this.quill, range, existingUrl);
+      },
     },
   },
 };
@@ -1627,4 +1649,96 @@ window.toggleEditorImageSection = function (sectionType, postId, btnEl) {
       label.textContent = isHidden ? "Ukryj obrazek" : "Pokaż obrazek";
     }
   }
+};
+
+window.openQuillLinkModal = function (quillInstance, savedRange, initialUrl = "https://") {
+  let modal = document.getElementById("quill-custom-link-modal");
+
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "quill-custom-link-modal";
+    modal.className = "custom-modal-backdrop";
+    modal.style.zIndex = "10025";
+    modal.innerHTML = `
+      <div class="custom-modal-box" style="max-width: 420px;" onclick="event.stopPropagation()">
+        <div class="custom-modal-header" style="display: flex; justify-content: space-between; align-items: center;">
+          <h3 style="margin: 0; font-size: 16px;">🔗 Wstaw lub edytuj odnośnik</h3>
+          <span id="quill-link-close-x" style="cursor: pointer; font-size: 22px; font-weight: bold; color: var(--text-muted); line-height: 1;">&times;</span>
+        </div>
+        <div class="custom-modal-body" style="padding: 16px;">
+          <label for="quill-link-url-input" style="font-size: 13px; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 6px;">Adres URL strony:</label>
+          <input id="quill-link-url-input" type="url" placeholder="https://example.com" style="width: 100%; padding: 10px 12px; border: 1px solid var(--border-input); border-radius: 6px; font-size: 14px; outline: none;">
+        </div>
+        <div class="custom-modal-footer" style="justify-content: space-between;">
+          <button id="quill-link-remove-btn" type="button" class="modal-btn-danger" style="display: none;">Usuń link</button>
+          <div style="display: flex; gap: 8px; margin-left: auto;">
+            <button id="quill-link-cancel-btn" type="button" class="modal-btn-secondary">Anuluj</button>
+            <button id="quill-link-save-btn" type="button" class="modal-btn-primary">Zastosuj</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+  }
+
+  const input = document.getElementById("quill-link-url-input");
+  const saveBtn = document.getElementById("quill-link-save-btn");
+  const cancelBtn = document.getElementById("quill-link-cancel-btn");
+  const closeX = document.getElementById("quill-link-close-x");
+  const removeBtn = document.getElementById("quill-link-remove-btn");
+
+  input.value = initialUrl;
+  removeBtn.style.display = initialUrl && initialUrl !== "https://" ? "inline-block" : "none";
+  modal.style.display = "flex";
+
+  const closeModal = () => {
+    modal.style.display = "none";
+  };
+
+  const applyLink = () => {
+    let url = input.value.trim();
+    if (!url || url === "https://") {
+      quillInstance.setSelection(savedRange.index, savedRange.length);
+      quillInstance.format("link", false);
+      closeModal();
+      return;
+    }
+
+    // Automatyczne dodanie https:// jeśli użytkownik wpisał samą domenę
+    if (!/^(https?:\/\/|mailto:|tel:)/i.test(url)) {
+      url = "https://" + url;
+    }
+
+    quillInstance.focus();
+    quillInstance.setSelection(savedRange.index, savedRange.length);
+    quillInstance.format("link", url);
+    closeModal();
+  };
+
+  saveBtn.onclick = applyLink;
+  cancelBtn.onclick = closeModal;
+  closeX.onclick = closeModal;
+  modal.onclick = closeModal;
+
+  removeBtn.onclick = () => {
+    quillInstance.focus();
+    quillInstance.setSelection(savedRange.index, savedRange.length);
+    quillInstance.format("link", false);
+    closeModal();
+  };
+
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      applyLink();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeModal();
+    }
+  };
+
+  setTimeout(() => {
+    input.focus();
+    input.select();
+  }, 30);
 };
