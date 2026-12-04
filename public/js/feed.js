@@ -183,10 +183,11 @@ document.addEventListener("DOMContentLoaded", () => {
   if (quillContainerNew && !activeQuillInstances["new"]) {
     activeQuillInstances["new"] = new Quill("#edit-quill-new", {
       theme: "snow",
-      placeholder: "O czym myślisz?",
+      placeholder: "Co Ci chodzi po głowie?",
       modules: COMMON_QUILL_MODULES,
     });
-
+    
+    enableAutoLinks(activeQuillInstances["new"]);
     window.initFormChangeTracker("editForm-new", "new");
   }
 
@@ -1742,3 +1743,70 @@ window.openQuillLinkModal = function (quillInstance, savedRange, initialUrl = "h
     input.select();
   }, 30);
 };
+
+function enableAutoLinks(quill) {
+  if (!quill) return;
+
+  const urlRegex = /(https?:\/\/[^\s<>"')\]}]+|www\.[^\s<>"')\]}]+)/gi;
+
+  // 1. Automatyczna zamiana przy WKLEJANIU tekstu ze schowka
+  quill.clipboard.addMatcher(Node.TEXT_NODE, function (node, delta) {
+    const text = node.data;
+    if (!text || !urlRegex.test(text)) return delta;
+
+    urlRegex.lastIndex = 0;
+    const Delta = Quill.import("delta");
+    const newDelta = new Delta();
+    let lastIndex = 0;
+    let match;
+
+    while ((match = urlRegex.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        newDelta.insert(text.slice(lastIndex, match.index));
+      }
+      const rawUrl = match[0].replace(/[.,;:!?]+$/, ""); // Nie włączaj końcowej kropki/przecinka do linku
+      const trailingPunct = match[0].slice(rawUrl.length);
+      const href = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+
+      newDelta.insert(rawUrl, { link: href });
+      if (trailingPunct) {
+        newDelta.insert(trailingPunct);
+      }
+      lastIndex = match.index + match[0].length;
+    }
+
+    if (lastIndex < text.length) {
+      newDelta.insert(text.slice(lastIndex));
+    }
+
+    return newDelta;
+  });
+
+  // 2. Automatyczna zamiana przy WPISYWANIU ręcznym (po naciśnięciu Spacji lub Entera)
+  quill.on("text-change", function (delta, oldDelta, source) {
+    if (source !== "user") return;
+
+    const insertedOp = delta.ops?.find((op) => typeof op.insert === "string");
+    if (!insertedOp || !/^[\s\n]$/.test(insertedOp.insert)) return;
+
+    const selection = quill.getSelection();
+    if (!selection) return;
+
+    const cursorIndex = selection.index;
+    const textBefore = quill.getText(0, Math.max(0, cursorIndex - 1));
+    const wordMatch = textBefore.match(/(https?:\/\/[^\s<>"')\]}]+|www\.[^\s<>"')\]}]+)$/);
+
+    if (!wordMatch) return;
+
+    const rawUrl = wordMatch[0].replace(/[.,;:!?]+$/, "");
+    if (!rawUrl) return;
+
+    const startIndex = cursorIndex - 1 - wordMatch[0].length;
+    const currentFormat = quill.getFormat(startIndex, rawUrl.length);
+
+    if (!currentFormat.link) {
+      const href = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+      quill.formatText(startIndex, rawUrl.length, "link", href, "silent");
+    }
+  });
+}
