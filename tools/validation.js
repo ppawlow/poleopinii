@@ -474,20 +474,24 @@ tools.postValidationRules = [
     .trim()
     .isLength({ min: 1, max: 100 })
     .withMessage("Tytuł musi mieć od 1 do 100 znaków."),
-body("content")
-  .notEmpty()
-  .withMessage("Treść wpisu nie może być pusta.")
-  .isLength({ max: 50000 })
-  .withMessage("Kod HTML wpisu jest zbyt rozbudowany.")
-  .custom((value) => {
-    const plainText = String(value).replace(/<[^>]*>/g, "");
-    console.log(plainText);
-    if (plainText.length > 30000) {
-      throw new Error("Treść wpisu jest zbyt długa (maksymalnie 30 000 znaków).");
-    }
-    return true;
-  }),
-  body("visibility")
+  body("content")
+    .notEmpty()
+    .withMessage("Treść wpisu nie może być pusta.")
+    .isLength({ max: 150000 })
+    .withMessage("Kod HTML wpisu jest zbyt rozbudowany.")
+    .custom((value) => {
+      const plainText = String(value)
+        .replace(/<[^>]*>/g, "")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&[a-z0-9#]+;/gi, " ");
+      if (plainText.length > 20000) {
+        throw new Error(
+          `Treść wpisu jest zbyt długa (${plainText.length} / 20 000 znaków).`
+        );
+      }
+      return true;
+    }),
+    body("visibility")
     .isIn(POST_VISIBILITY)
     .withMessage("Niepoprawny poziom widoczności."),
 ];
