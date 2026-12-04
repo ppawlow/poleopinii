@@ -481,8 +481,9 @@ body("content")
   .withMessage("Kod HTML wpisu jest zbyt rozbudowany.")
   .custom((value) => {
     const plainText = String(value).replace(/<[^>]*>/g, "");
-    if (plainText.length > 20000) {
-      throw new Error("Treść wpisu jest zbyt długa (maksymalnie 20 000 znaków).");
+    console.log(plainText);
+    if (plainText.length > 30000) {
+      throw new Error("Treść wpisu jest zbyt długa (maksymalnie 30 000 znaków).");
     }
     return true;
   }),
