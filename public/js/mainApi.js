@@ -827,3 +827,61 @@ window.showAccountSuspendedAlert = function (actionLabel = "Ta funkcja") {
     "⛔ Konto tymczasowo zawieszone",
   );
 };
+
+/**
+ * Rejestruje potwierdzoną wizytę prawdziwej przeglądarki (odfiltrowuje boty, prefetch i prerender z social mediów)
+ */
+(function initRealPageviewTracker() {
+  let sent = false;
+  let timerId = null;
+
+  function sendPageviewHit() {
+    if (sent) return;
+    if (document.visibilityState !== "visible") return;
+    sent = true;
+
+    const csrfToken = document
+      .querySelector('meta[name="csrf-token"]')
+      ?.getAttribute("content");
+
+    if (!csrfToken) return;
+
+    fetch("/analytics/hit", {
+      method: "POST",
+      keepalive: true,
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrfToken,
+      },
+      body: JSON.stringify({
+        path: window.location.pathname,
+      }),
+    }).catch(() => {});
+  }
+
+  function schedulePageviewHit() {
+    if (sent || timerId !== null) return;
+    timerId = setTimeout(() => {
+      timerId = null;
+      sendPageviewHit();
+    }, 1500);
+  }
+
+  if (document.prerendering) {
+    document.addEventListener("prerenderingchange", schedulePageviewHit, {
+      once: true,
+    });
+  } else if (document.visibilityState === "visible") {
+    schedulePageviewHit();
+  } else {
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.visibilityState === "visible") {
+          schedulePageviewHit();
+        }
+      },
+      { once: true },
+    );
+  }
+})();

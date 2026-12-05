@@ -24,7 +24,7 @@ module.exports = express
   .get("/topics", getTopics)
   .get("/regulamin", getTerms)
   .get("/polityka-prywatnosci", getPrivacy)
-
+   .post("/analytics/hit", postAnalyticsHit)
   // Dostęp tylko dla zalogowanych
   .use(accessControl)
   .get("/following-feed", getFollowingFeed)
@@ -439,3 +439,16 @@ async function getPrivacy(req, res) {
     lastUpdate, // Przekazanie dynamicznej daty do Pug
   });
 }
+
+// routes/main.js (w sekcji dostępnej publicznie, przed .use(accessControl))
+async function postAnalyticsHit(req, res){
+  try {
+    const { recordConfirmedPageview } = require("../tools/analytics");
+    const pagePath = req.body?.path || "/";
+    await recordConfirmedPageview(req, pagePath);
+    return res.sendStatus(204);
+  } catch (err) {
+    return res.sendStatus(204);
+  }
+}
+

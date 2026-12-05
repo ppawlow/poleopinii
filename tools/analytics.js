@@ -9,9 +9,13 @@ const BAN_DURATION_SEC = 3600;         // czas blokady w bazie (1 godzina)
 const CLEAN_CACHE_TTL_MS = 60 * 1000;  // cache czystych IP w RAM na 60 s
 
 // 1. Model statystyk dziennych
+// tools/analytics.js (fragmenty do dodania/zmiany)
+
 const dailyStatsSchema = new mongoose.Schema({
   dateKey: { type: String, required: true, unique: true },
-  totalVisits: { type: Number, default: 0 },
+  totalVisits: { type: Number, default: 0 },      // Potwierdzone wizyty (przeglądarki)
+  rawRequests: { type: Number, default: 0 },      // Surowe żądania HTTP GET (w tym prefetch/boty)
+  prefetchHits: { type: Number, default: 0 },     // Puste hity z FB/IG/przeglądarek (prefetch/preview)
   blockedVisits: { type: Number, default: 0 },
   loggedInVisits: { type: Number, default: 0 },
   tokensIn: { type: Number, default: 0 },
@@ -23,6 +27,27 @@ const dailyStatsSchema = new mongoose.Schema({
 });
 
 const DailyStats = mongoose.model("DailyStats", dailyStatsSchema);
+
+// Lista sygnatur botów social mediów i crawlerów
+const SOCIAL_CRAWLER_REGEX = /facebookexternalhit|Facebot|Twitterbot|LinkedInBot|WhatsApp|TelegramBot|Slackbot|Discordbot|Googlebot|bingbot|YandexBot|Baiduspider/i;
+
+function isPrefetchOrBotRequest(req) {
+  const secPurpose = String(req.headers["sec-purpose"] || "").toLowerCase();
+  const purpose = String(req.headers["purpose"] || req.headers["x-purpose"] || "").toLowerCase();
+  const xMoz = String(req.headers["x-moz"] || "").toLowerCase();
+  const ua = String(req.headers["user-agent"] || "");
+
+  const isPrefetch =
+    secPurpose.includes("prefetch") ||
+    secPurpose.includes("prerender") ||
+    purpose.includes("prefetch") ||
+    purpose.includes("preview") ||
+    xMoz === "prefetch";
+
+  const isCrawler = SOCIAL_CRAWLER_REGEX.test(ua);
+
+  return { isPrefetch, isCrawler };
+}
 
 // 2. Model czarnej listy IP z automatycznym wygasaniem po 1h (indeks TTL)
 const bannedIpSchema = new mongoose.Schema({
@@ -188,6 +213,7 @@ const IGNORED_PATH_PREFIXES = [
   "/posts/load-more",
   "/search/api",
   "/admin/logs/api",
+  "/analytics/hit",
 ];
 
 const STATIC_EXT_REGEX = /\.(css|js|png|jpg|jpeg|gif|webp|svg|ico|woff2?|ttf|map)$/i;
@@ -273,18 +299,19 @@ function trafficAnalyticsMiddleware(serviceMap = null) {
       if (isStaticOrInternal && !countedAsBotTrap) return;
 
       const isBlocked = status === 401 || status === 403 || status === 429 || countedAsBotTrap;
-      const isPageVisit = req.method === "GET" && status >= 200 && status < 400;
 
-      if (!isPageVisit && !isBlocked) return;
+      const isPageGet = req.method === "GET" && status >= 200 && status < 400;
+      if (!isPageGet && !isBlocked) return;
 
+      const { isPrefetch, isCrawler } = isPrefetchOrBotRequest(req);
       const dateKey = getTodayWarsawKey();
-      const ipHash = hashVisitorIp(ip, dateKey);
-      const isLoggedIn = Boolean(req.dbUser?._id || req.session?.user?.id);
 
       const incFields = {};
-      if (isPageVisit) {
-        incFields.totalVisits = 1;
-        if (isLoggedIn) incFields.loggedInVisits = 1;
+      if (isPageGet) {
+        incFields.rawRequests = 1;
+        if (isPrefetch || isCrawler) {
+          incFields.prefetchHits = 1;
+        }
       }
       if (isBlocked) {
         incFields.blockedVisits = 1;
@@ -292,15 +319,9 @@ function trafficAnalyticsMiddleware(serviceMap = null) {
 
       DailyStats.updateOne(
         { dateKey },
-        {
-          $inc: incFields,
-          ...(isPageVisit ? { $addToSet: { uniqueIpHashes: ipHash } } : {}),
-          $set: { updatedAt: new Date() },
-        },
+        { $inc: incFields, $set: { updatedAt: new Date() } },
         { upsert: true },
-      ).catch((err) => {
-        console.error("[ANALYTICS ERROR] Błąd zapisu statystyk dziennych:", err.message);
-      });
+      ).catch((err) => console.error("[ANALYTICS ERROR]:", err.message));
     });
 
     next();
@@ -327,6 +348,8 @@ async function getAnalyticsSummary(days = 30) {
       ? doc.uniqueIpHashes.length
       : 0;
     const total = doc.totalVisits || 0;
+    const rawRequests = doc.rawRequests || 0;
+    const prefetchHits = doc.prefetchHits || 0;
     const loggedIn = doc.loggedInVisits || 0;
     const blocked = doc.blockedVisits || 0;
     const guestVisits = Math.max(0, total - loggedIn);
@@ -334,6 +357,8 @@ async function getAnalyticsSummary(days = 30) {
     return {
       dateKey: doc.dateKey,
       totalVisits: total,
+      rawRequests,
+      prefetchHits,
       uniqueIps,
       loggedInVisits: loggedIn,
       guestVisits,
@@ -348,6 +373,8 @@ async function getAnalyticsSummary(days = 30) {
   const todayStats = dailyRows.find((r) => r.dateKey === todayKey) || {
     dateKey: todayKey,
     totalVisits: 0,
+    rawRequests: 0,
+    prefetchHits: 0,
     uniqueIps: 0,
     loggedInVisits: 0,
     guestVisits: 0,
@@ -360,6 +387,8 @@ async function getAnalyticsSummary(days = 30) {
   const totals = dailyRows.reduce(
     (acc, r) => {
       acc.totalVisits += r.totalVisits;
+      acc.rawRequests += r.rawRequests;
+      acc.prefetchHits += r.prefetchHits;
       acc.uniqueIps += r.uniqueIps;
       acc.loggedInVisits += r.loggedInVisits;
       acc.blockedVisits += r.blockedVisits;
@@ -370,6 +399,8 @@ async function getAnalyticsSummary(days = 30) {
     },
     {
       totalVisits: 0,
+      rawRequests: 0,
+      prefetchHits: 0,
       uniqueIps: 0,
       loggedInVisits: 0,
       blockedVisits: 0,
@@ -558,6 +589,47 @@ function unbanIpFromCache(ip) {
   strikeMap.delete(ip);
   cleanCache.set(ip, Date.now() + CLEAN_CACHE_TTL_MS);
 }
+
+// tools/analytics.js
+const recentBeaconCache = new Map(); // klucz: "ipHash:path" -> timestamp
+
+async function recordConfirmedPageview(req, pagePath = "/") {
+  const ip = req.ip || "127.0.0.1";
+  const dateKey = getTodayWarsawKey();
+  const ipHash = hashVisitorIp(ip, dateKey);
+  const cleanPath = String(pagePath || "/").split("?")[0].slice(0, 200);
+
+  // Deduplikacja odświeżeń tej samej podstrony z jednego IP w ciągu 30 sekund
+  const dedupeKey = `${ipHash}:${cleanPath}`;
+  const now = Date.now();
+  const lastHit = recentBeaconCache.get(dedupeKey);
+  if (lastHit && now - lastHit < 30 * 1000) {
+    return;
+  }
+  recentBeaconCache.set(dedupeKey, now);
+
+  // Czyszczenie pamięci co jakiś czas
+  if (recentBeaconCache.size > 10000) {
+    for (const [k, ts] of recentBeaconCache.entries()) {
+      if (now - ts > 60 * 1000) recentBeaconCache.delete(k);
+    }
+  }
+
+  const isLoggedIn = Boolean(req.dbUser?._id || req.session?.user?.id);
+  const incFields = { totalVisits: 1 };
+  if (isLoggedIn) incFields.loggedInVisits = 1;
+
+  await DailyStats.updateOne(
+    { dateKey },
+    {
+      $inc: incFields,
+      $addToSet: { uniqueIpHashes: ipHash },
+      $set: { updatedAt: new Date() },
+    },
+    { upsert: true },
+  );
+}
+
 module.exports = {
   DailyStats,
   trafficAnalyticsMiddleware,
@@ -567,4 +639,5 @@ module.exports = {
   recordAiTokens,
   BannedIp,
   unbanIpFromCache,
+  recordConfirmedPageview,
 };

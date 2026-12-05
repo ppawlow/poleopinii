@@ -684,6 +684,7 @@ tools.globalLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: "Zbyt wiele żądań z tego adresu IP, spróbuj ponownie później.",
+  skip: (req) => req.path === "/analytics/hit",
 });
 
 tools.authLimiter = rateLimit({
