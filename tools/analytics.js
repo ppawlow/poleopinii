@@ -630,6 +630,48 @@ async function recordConfirmedPageview(req, pagePath = "/") {
   );
 }
 
+// tools/analytics.js (dodaj przed module.exports)
+const recentPostViewsCache = new Map(); // klucz: "ipHash:postId" -> timestamp
+const POST_VIEW_DEDUPE_MS = 30 * 60 * 1000; // 30 minut na unikalną odsłonę posta z jednego IP
+
+async function recordPostView(req, postId) {
+  if (!postId || !mongoose.Types.ObjectId.isValid(postId)) return;
+
+  const ip = req.ip || "127.0.0.1";
+  const dateKey = getTodayWarsawKey();
+  const ipHash = hashVisitorIp(ip, dateKey);
+  const dedupeKey = `${ipHash}:${postId}`;
+  const now = Date.now();
+
+  const lastView = recentPostViewsCache.get(dedupeKey);
+  if (lastView && now - lastView < POST_VIEW_DEDUPE_MS) {
+    return;
+  }
+  recentPostViewsCache.set(dedupeKey, now);
+
+  if (recentPostViewsCache.size > 20000) {
+    for (const [k, ts] of recentPostViewsCache.entries()) {
+      if (now - ts > POST_VIEW_DEDUPE_MS) recentPostViewsCache.delete(k);
+    }
+  }
+
+  const Post = mongoose.model("Post");
+  const filter = {
+    _id: new mongoose.Types.ObjectId(postId),
+    isAbuseReport: { $ne: true },
+    isFactCheckReport: { $ne: true },
+  };
+
+  // Nie zliczamy wyświetleń nabijanych przez samego autora posta
+  const activeUserId = req.dbUser?._id || req.session?.user?.id;
+  if (activeUserId && mongoose.Types.ObjectId.isValid(activeUserId)) {
+    filter.authorId = { $ne: new mongoose.Types.ObjectId(activeUserId) };
+  }
+
+  await Post.updateOne(filter, { $inc: { viewsCount: 1 } });
+}
+
+
 module.exports = {
   DailyStats,
   trafficAnalyticsMiddleware,
@@ -640,4 +682,6 @@ module.exports = {
   BannedIp,
   unbanIpFromCache,
   recordConfirmedPageview,
+  recordPostView,
+
 };

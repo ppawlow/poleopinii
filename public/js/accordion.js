@@ -11,6 +11,13 @@ function initAccordionListeners() {
       el.innerText = liczebnik(count, ["komentarz", "komentarze", "komentarzy"]);
       el.removeAttribute("data-count");
     });
+    
+    document.querySelectorAll(".views-count[data-count]").forEach((el) => {
+      const count = parseInt(el.getAttribute("data-count")) || 0;
+      el.innerText = liczebnik(count, ["wyświetlenie", "wyświetlenia", "wyświetleń"]);
+      el.removeAttribute("data-count");
+  });
+
   }
   const commentForms = document.querySelectorAll(".comment-submit-on-enter");
   commentForms.forEach((form) => {
@@ -55,6 +62,38 @@ function initAccordionListeners() {
           currentContent.style.display = "block";
           if (currentIcon) currentIcon.style.transform = "rotate(180deg)";
           currentItem.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+          // Rejestracja wyświetlenia posta po rozwinięciu jego treści w akordeonie
+          if (
+            currentItem.id &&
+            currentItem.id.startsWith("post-") &&
+            currentItem.dataset.viewTracked !== "true"
+          ) {
+            currentItem.dataset.viewTracked = "true";
+            const expandedPostId = currentItem.id.replace("post-", "");
+            const csrfToken = document
+              .querySelector('meta[name="csrf-token"]')
+              ?.getAttribute("content");
+
+            if (csrfToken && /^[a-f0-9]{24}$/i.test(expandedPostId)) {
+              setTimeout(() => {
+                if (currentContent.style.display === "block") {
+                  fetch("/analytics/hit", {
+                    method: "POST",
+                    keepalive: true,
+                    headers: {
+                      "Content-Type": "application/json",
+                      "X-CSRF-Token": csrfToken,
+                    },
+                    body: JSON.stringify({
+                      event: "post_expand",
+                      postId: expandedPostId,
+                    }),
+                  }).catch(() => {});
+                }
+              }, 1500);
+            }
+          }
         }
       });
       header.dataset.listenerAttached = true;

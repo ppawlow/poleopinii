@@ -56,6 +56,7 @@ const postSchema = new mongoose.Schema({
     default: null,
   },
   likedBy: [{ type: String }],
+  viewsCount: { type: Number, default: 0 }, 
   comments: [commentSchema],
   createdAt: { type: Date, default: Date.now },
 });
@@ -281,6 +282,7 @@ async function getScopedPosts(req, options = {}) {
         parentPostId: 1,
         isAbuseReport: 1,
         isFactCheckReport: 1,
+        viewsCount: { $ifNull: ["$viewsCount", 0] },
         hasAiReport: { $gt: [{ $size: "$aiFactCheckDocs" }, 0] },
         parentPostTitle: {
           $ifNull: ["$parentPostDetails.title", "Wpis bez tytułu"],

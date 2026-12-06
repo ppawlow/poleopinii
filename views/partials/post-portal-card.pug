@@ -18,6 +18,9 @@ article.post-card.portal-news-card(
                 span(title="Liczba polubień")
                     i.fa-solid.fa-star(style="color: #E5A93C; margin-right: 4px;")
                     span.likes-count(id=`likes-text-${post._id}` data-count=(post.likesCount || 0))= `${post.likesCount || 0} polubień`
+                span(title="Potwierdzone wyświetlenia artykułu")
+                    i.fa-regular.fa-eye(style="margin-right: 4px;")
+                    span.views-count(id=`views-text-${post._id}` data-count=(post.viewsCount || 0))= `${post.viewsCount || 0} wyświetleń`
                 span(title="Liczba komentarzy")
                     i.fa-solid.fa-comment(style="color: #42b72a; margin-right: 4px;")
                     span.comments-total-count(id=`comments-text-${post._id}` data-count=(post.comments ? post.comments.length : 0))= `${post.comments ? post.comments.length : 0} komentarzy`

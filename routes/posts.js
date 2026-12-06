@@ -432,6 +432,7 @@ async function postCreate(req, res) {
       parentPostTitle: parentPostTitle,
       parentPostAuthorId: parentPostAuthorId,
       likesCount: 0,
+      viewsCount: 0,
       isLikedByMe: false,
       comments: [],
       author: dbUser.displayName,

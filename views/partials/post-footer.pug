@@ -1,8 +1,12 @@
 //- Sekcja statystyk
-.post-stats(style="margin-top: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; color: var(--text-muted); font-size: 13.5px; font-family: sans-serif;")
-    span
-        i.fa-solid.fa-star(style="color: #E5A93C; margin-right: 4px;") 
-        span.likes-count(id=`likes-text-${post._id}` data-count=(post.likesCount || 0))= `${post.likesCount || 0} polubień`
+.post-stats(style="margin-top: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; color: var(--text-muted); font-size: 13.5px; font-family: sans-serif; gap: 12px;")
+    div(style="display: flex; align-items: center; gap: 14px;")
+        span
+            i.fa-solid.fa-star(style="color: #E5A93C; margin-right: 4px;") 
+            span.likes-count(id=`likes-text-${post._id}` data-count=(post.likesCount || 0))= `${post.likesCount || 0} polubień`
+        span(title="Potwierdzone wyświetlenia artykułu")
+            i.fa-regular.fa-eye(style="color: var(--text-muted); margin-right: 4px;")
+            span.views-count(id=`views-text-${post._id}` data-count=(post.viewsCount || 0))= `${post.viewsCount || 0} wyświetleń`
         
     span.comments-count(onclick=`toggleCommentsVisibility('${post._id}')` style="cursor: pointer; user-select: none; font-weight: 500; color: #1877f2;") 
         i.fa-solid.fa-comment(style="color: #42b72a; margin-right: 4px;") 

@@ -441,11 +441,33 @@ async function getPrivacy(req, res) {
 }
 
 // routes/main.js (w sekcji dostępnej publicznie, przed .use(accessControl))
-async function postAnalyticsHit(req, res){
+// routes/main.js
+async function postAnalyticsHit(req, res) {
   try {
-    const { recordConfirmedPageview } = require("../tools/analytics");
-    const pagePath = req.body?.path || "/";
-    await recordConfirmedPageview(req, pagePath);
+    const {
+      recordConfirmedPageview,
+      recordPostView,
+    } = require("../tools/analytics");
+
+    const pagePath = String(req.body?.path || "/");
+    const isAccordionExpand = req.body?.event === "post_expand";
+
+    // 1. Standardowe zliczenie odsłony strony (pomijamy przy samym rozwinięciu akordeonu)
+    if (!isAccordionExpand) {
+      await recordConfirmedPageview(req, pagePath);
+    }
+
+    // 2. Wyciągnięcie ID posta ze ścieżki "/posts/<24-hex>" lub bezpośrednio z req.body.postId
+    let targetPostId = req.body?.postId || null;
+    if (!targetPostId) {
+      const postMatch = pagePath.match(/^\/posts\/([a-f0-9]{24})(?:\/|$)/i);
+      if (postMatch) targetPostId = postMatch[1];
+    }
+
+    if (targetPostId) {
+      await recordPostView(req, targetPostId);
+    }
+
     return res.sendStatus(204);
   } catch (err) {
     return res.sendStatus(204);
