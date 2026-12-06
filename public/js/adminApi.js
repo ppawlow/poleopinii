@@ -299,6 +299,32 @@ $(document).ready(function () {
       order: [[0, "desc"]],
     });
   }
+  // Inicjalizacja tabeli statystyk ruchu i odwiedzin
+  if ($("#analyticsTable").length) {
+    $("#analyticsTable").DataTable({
+      language: PolishLanguageConfig,
+      pageLength: 10,
+      lengthMenu: [
+        [10, 15, 30, -1],
+        [10, 15, 30, "Wszystkie"],
+      ],
+      order: [[0, "desc"]],
+    });
+  }
+
+  // Inicjalizacja tabeli rankingu najpopularniejszych artykułów
+  if ($("#topPostsTable").length) {
+    $("#topPostsTable").DataTable({
+      language: PolishLanguageConfig,
+      pageLength: 15,
+      lengthMenu: [
+        [10, 15, 30, -1],
+        [10, 15, 30, "Wszystkie"],
+      ],
+      order: [[4, "desc"]],
+    });
+  }
+  
   // Fix szerokości kolumn DataTables po rozwinięciu ukrytego akordeonu
   $(".accordion-header[data-table-trigger]").on("click", function () {
     const tableId = $(this).data("table-trigger");

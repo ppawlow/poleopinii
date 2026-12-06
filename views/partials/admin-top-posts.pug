@@ -1,7 +1,6 @@
-div(style="margin-top: 8px;")
-    div(style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;")
-        h4(style="margin: 0; font-size: 14.5px; font-weight: 700; color: var(--text-main);") 🏆 Ranking najpopularniejszych artykułów (wg wyświetleń)
-        span(style="font-size: 11.5px; color: var(--text-muted);") Wykluczono odsłony autorów oraz ruch botów/prefetch
+div(style="font-family: sans-serif;")
+    div(style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;")
+        span(style="font-size: 12.5px; color: var(--text-muted);") Zestawienie Top 15 artykułów według potwierdzonych odsłon (wykluczono odsłony autorów oraz ruch botów/prefetch).
 
     if analytics && analytics.topPosts && analytics.topPosts.length > 0
         .admin-table-wrapper
