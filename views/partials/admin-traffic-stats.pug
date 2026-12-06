@@ -23,7 +23,7 @@ if analytics && analytics.dailyRows && analytics.dailyRows.length > 0
                     span(style="font-size: 10px; color: var(--text-muted); margin-top: 4px; white-space: nowrap;") #{row.dateKey.slice(5)}
 
     //- TABELA SZCZEGÓŁOWA Z OSTATNICH 30 DNI
-    .admin-table-wrapper(style="margin-bottom: 24px;")
+    .admin-table-wrapper
         table#analyticsTable.admin-table(style="font-size: 13px;")
             thead
                 tr
@@ -42,15 +42,15 @@ if analytics && analytics.dailyRows && analytics.dailyRows.length > 0
                 each row in analytics.dailyRows
                     tr
                         td(style="padding: 10px 12px; font-weight: 600; color: var(--text-main); white-space: nowrap;") #{row.dateKey}
-                        td(style="padding: 10px 12px; text-align: center; font-weight: 700; color: #1877f2;") #{row.totalVisits}
-                        td(style="padding: 10px 12px; text-align: center; font-weight: 600; color: var(--alert-success-text);") #{row.uniqueIps}
-                        td(style="padding: 10px 12px; text-align: center; color: #9360f7; font-weight: 600;") #{row.loggedInVisits}
-                        td(style="padding: 10px 12px; text-align: center; color: var(--text-muted);") #{row.guestVisits}
-                        td(style="padding: 10px 12px; text-align: center; color: var(--alert-warning-text); font-weight: 600;") #{row.prefetchHits || 0}
-                        td(style="padding: 10px 12px; text-align: center; color: var(--text-muted);") #{row.rawRequests || 0}
-                        td(style="padding: 10px 12px; text-align: center; color: var(--alert-danger-text); font-weight: 600;") #{row.blockedVisits}
-                        td(style="padding: 10px 12px; text-align: center; color: var(--text-muted); font-family: monospace;") #{(row.tokensIn || 0).toLocaleString('pl-PL')}
-                        td(style="padding: 10px 12px; text-align: center; color: var(--text-muted); font-family: monospace;") #{(row.tokensOut || 0).toLocaleString('pl-PL')}
-                        td(style="padding: 10px 12px; text-align: center; font-weight: 700; color: #1877f2; font-family: monospace;") #{(row.tokensTotal || 0).toLocaleString('pl-PL')}
+                        td(style="padding: 10px 12px; text-align: center; font-weight: 700; color: #1877f2;" data-order=(row.totalVisits || 0)) #{row.totalVisits}
+                        td(style="padding: 10px 12px; text-align: center; font-weight: 600; color: var(--alert-success-text);" data-order=(row.uniqueIps || 0)) #{row.uniqueIps}
+                        td(style="padding: 10px 12px; text-align: center; color: #9360f7; font-weight: 600;" data-order=(row.loggedInVisits || 0)) #{row.loggedInVisits}
+                        td(style="padding: 10px 12px; text-align: center; color: var(--text-muted);" data-order=(row.guestVisits || 0)) #{row.guestVisits}
+                        td(style="padding: 10px 12px; text-align: center; color: var(--alert-warning-text); font-weight: 600;" data-order=(row.prefetchHits || 0)) #{row.prefetchHits || 0}
+                        td(style="padding: 10px 12px; text-align: center; color: var(--text-muted);" data-order=(row.rawRequests || 0)) #{row.rawRequests || 0}
+                        td(style="padding: 10px 12px; text-align: center; color: var(--alert-danger-text); font-weight: 600;" data-order=(row.blockedVisits || 0)) #{row.blockedVisits}
+                        td(style="padding: 10px 12px; text-align: center; color: var(--text-muted); font-family: monospace;" data-order=(row.tokensIn || 0)) #{(row.tokensIn || 0).toLocaleString('pl-PL')}
+                        td(style="padding: 10px 12px; text-align: center; color: var(--text-muted); font-family: monospace;" data-order=(row.tokensOut || 0)) #{(row.tokensOut || 0).toLocaleString('pl-PL')}
+                        td(style="padding: 10px 12px; text-align: center; font-weight: 700; color: #1877f2; font-family: monospace;" data-order=(row.tokensTotal || 0)) #{(row.tokensTotal || 0).toLocaleString('pl-PL')}
 else
-    .no-posts.empty-state-box(style="margin-bottom: 24px;") Brak zgromadzonych statystyk odwiedzin. Dane zaczną pojawiać się automatycznie.
+    .no-posts.empty-state-box Brak zgromadzonych statystyk odwiedzin. Dane zaczną pojawiać się automatycznie.

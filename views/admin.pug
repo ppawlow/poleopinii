@@ -45,10 +45,10 @@ block content
                 +adminSection("admin-panel-logs", "fa-solid fa-scroll", "Logi operacyjne i audyt użycia AI", "var(--text-main)", logs.length, "", false, true, "logsTable")
                     include partials/admin-logs.pug
 
-                +adminSection("admin-panel-analytics", "fa-solid fa-chart-line", "Statystyki ruchu i odwiedzin serwisu", "#1877f2", `${analytics.todayStats.totalVisits} dziś`, "is-info", false, true)
+                +adminSection("admin-panel-analytics", "fa-solid fa-chart-line", "Statystyki ruchu i odwiedzin serwisu", "#1877f2", `${analytics.todayStats.totalVisits} dziś`, "is-info", false, true, "analyticsTable")
                     include partials/admin-analytics.pug
 
-                +adminSection("admin-panel-top-posts", "fa-solid fa-trophy", "Ranking najpopularniejszych artykułów", "#e5a93c", topPostsBadge, topPostsList.length > 0 ? "is-info" : "", false, true)
+                +adminSection("admin-panel-top-posts", "fa-solid fa-trophy", "Ranking najpopularniejszych artykułów", "#e5a93c", topPostsBadge, topPostsList.length > 0 ? "is-info" : "", false, true, "topPostsTable")
                     include partials/admin-top-posts.pug
 
                 - var bannedCount = (bannedIps || []).length
