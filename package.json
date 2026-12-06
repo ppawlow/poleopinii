@@ -1,6 +1,6 @@
 {
   "name": "opiner",
-  "version": "3.2.11",
+  "version": "3.2.12",
   "description": "portal publicystyki obywatelskiej",
   "main": "index.js",
   "scripts": {

@@ -410,10 +410,52 @@ async function getAnalyticsSummary(days = 30) {
     },
   );
 
+  // Ranking Top 15 artykułów według liczby potwierdzonych wyświetleń
+  let topPosts = [];
+  try {
+    const Post = mongoose.model("Post");
+    topPosts = await Post.aggregate([
+      {
+        $match: {
+          isAbuseReport: { $ne: true },
+          isFactCheckReport: { $ne: true },
+          viewsCount: { $gt: 0 },
+        },
+      },
+      { $sort: { viewsCount: -1, createdAt: -1 } },
+      { $limit: 15 },
+      {
+        $lookup: {
+          from: "users",
+          localField: "authorId",
+          foreignField: "_id",
+          as: "authorDoc",
+        },
+      },
+      { $unwind: { path: "$authorDoc", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          title: 1,
+          visibility: 1,
+          createdAt: 1,
+          viewsCount: { $ifNull: ["$viewsCount", 0] },
+          likesCount: { $size: { $ifNull: ["$likedBy", []] } },
+          commentsCount: { $size: { $ifNull: ["$comments", []] } },
+          authorId: 1,
+          authorName: { $ifNull: ["$authorDoc.name", "$author"] },
+          authorAlias: { $ifNull: ["$authorDoc.alias", null] },
+        },
+      },
+    ]);
+  } catch (err) {
+    console.error("[ANALYTICS TOP POSTS ERROR]:", err.message);
+  }
+
   return {
     todayStats,
     totals,
     dailyRows,
+    topPosts,
   };
 }
 

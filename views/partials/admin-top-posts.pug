@@ -1,0 +1,48 @@
+div(style="margin-top: 8px;")
+    div(style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;")
+        h4(style="margin: 0; font-size: 14.5px; font-weight: 700; color: var(--text-main);") 🏆 Ranking najpopularniejszych artykułów (wg wyświetleń)
+        span(style="font-size: 11.5px; color: var(--text-muted);") Wykluczono odsłony autorów oraz ruch botów/prefetch
+
+    if analytics && analytics.topPosts && analytics.topPosts.length > 0
+        .admin-table-wrapper
+            table#topPostsTable.admin-table(style="font-size: 13px;")
+                thead
+                    tr
+                        th(style="padding: 10px 12px; font-weight: 700; text-align: center; width: 44px;") #
+                        th(style="padding: 10px 12px; font-weight: 700;") Artykuł
+                        th(style="padding: 10px 12px; font-weight: 700;") Autor
+                        th(style="padding: 10px 12px; font-weight: 700; text-align: center;") Strefa
+                        th(style="padding: 10px 12px; font-weight: 700; text-align: center; color: #1877f2;") 👁️ Wyświetlenia
+                        th(style="padding: 10px 12px; font-weight: 700; text-align: center;") ⭐ Gwiazdki
+                        th(style="padding: 10px 12px; font-weight: 700; text-align: center;") 💬 Komentarze
+                        th(style="padding: 10px 12px; font-weight: 700; text-align: center;") Data
+                tbody
+                    each item, idx in analytics.topPosts
+                        - var medal = idx === 0 ? '🥇' : (idx === 1 ? '🥈' : (idx === 2 ? '🥉' : `${idx + 1}.`))
+                        - var visIcon = item.visibility === 'public' ? '🌐' : (item.visibility === 'restricted' ? '👥' : (item.visibility === 'editors' ? '📝' : (item.visibility === 'users' ? '📢' : '🔒')))
+                        tr
+                            td(style="padding: 10px 12px; text-align: center; font-weight: 700; color: var(--text-main); white-space: nowrap;") #{medal}
+                            td(style="padding: 10px 12px; max-width: 280px;")
+                                a(href=`/posts/${item._id}` style="font-weight: 600; color: #1877f2; text-decoration: none; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title=item.title)
+
+                                    | #{item.title || 'Wpis bez tytułu'}
+                            td(style="padding: 10px 12px; white-space: nowrap;")
+                                if item.authorId
+                                    a(href=getProfileUrl({ _id: item.authorId, alias: item.authorAlias }) style="color: var(--text-main); text-decoration: none; font-weight: 500;")
+                                        | #{item.authorName}
+                                else
+                                    | #{item.authorName}
+                            td(style="padding: 10px 12px; text-align: center;" title=item.visibility) #{visIcon}
+                            td(style="padding: 10px 12px; text-align: center; font-weight: 800; color: #1877f2; font-size: 14px;")
+
+                                | #{(item.viewsCount || 0).toLocaleString('pl-PL')}
+                            td(style="padding: 10px 12px; text-align: center; font-weight: 600; color: #e5a93c;")
+
+                                | #{item.likesCount || 0}
+                            td(style="padding: 10px 12px; text-align: center; color: var(--text-muted);")
+
+                                | #{item.commentsCount || 0}
+                            td(style="padding: 10px 12px; text-align: center; color: var(--text-muted); white-space: nowrap; font-size: 12px;")
+                                | #{item.createdAt ? new Date(item.createdAt).toLocaleDateString('pl-PL') : '-'}
+    else
+        .no-posts.empty-state-box Brak artykułów z zarejestrowanymi wyświetleniami. Ranking pojawi się automatycznie po pierwszych odsłonach.

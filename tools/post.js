@@ -79,6 +79,9 @@ postSchema.index({ parentPostId: 1, isAbuseReport: 1 });
 // Niezbędny do szybkiego mapowania autorów komentarzy w etapie $lookup
 postSchema.index({ "comments.authorId": 1 });
 
+// 4. Indeks dla rankingu najpopularniejszych artykułów w panelu administratora
+postSchema.index({ isAbuseReport: 1, isFactCheckReport: 1, viewsCount: -1, createdAt: -1 });
+
 const Post = mongoose.model("Post", postSchema);
 
 async function countAuthorPublicLikes(authorId) {
