@@ -1,0 +1,19 @@
+//- views/partials/help-feed.pug
+if helpPosts && helpPosts.length > 0
+    div(style="margin-top: 20px; margin-bottom: 12px; border-bottom: 2px solid var(--border-color); padding-bottom: 8px; display: flex; align-items: center; gap: 10px;")
+        i.fa-solid.fa-circle-question(style="color: var(--color-primary); font-size: 18px;")
+        span(style="font-weight: 700; color: var(--text-main); text-transform: uppercase; font-size: 14px; letter-spacing: 0.5px;") Pomoc
+
+    .accordion-container(style="display: flex; flex-direction: column; gap: 10px; width: 100%;")
+        each item in helpPosts
+            .post-card.accordion-item.news-topic-card
+                .accordion-header.news-topic-header
+                    h3.news-topic-title #{item.title || 'Wpis bez tytułu'}
+                    i.fa-solid.fa-chevron-down.accordion-icon(style="color: var(--text-muted); font-size: 13px; transition: transform 0.3s; flex-shrink: 0; margin-top: 2px;")
+
+                .accordion-content.news-topic-body
+                    .article-text-content(lang="pl" style="font-size: 13.5px; line-height: 1.55; margin-bottom: 12px;")!= item.content
+                    div(style="display: flex; justify-content: flex-end; border-top: 1px solid var(--border-color); padding-top: 10px;")
+                        a(href=`/posts/${item._id}` style="font-size: 12.5px; font-weight: 600; color: #1877f2; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;")
+                            | Otwórz pełny artykuł
+                            i.fa-solid.fa-arrow-right(style="font-size: 11px;")

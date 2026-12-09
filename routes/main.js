@@ -35,45 +35,65 @@ module.exports = express
 
 /*    Handlers    */
 
+// Wspólny helper dla lewego i prawego paska bocznego w widoku main.pug
+async function getMainSidebarData(req) {
+  const { Post, TopicOfTheDay } = require("../tools/db");
+  const { AI_CONFIG } = require("../config");
+
+  const userFollowingIds = req.dbUser?.following || [];
+
+  // POPRAWKA: Pobieramy z bazy rzeczywiste pole "name" (zamiast wirtualnego "displayName")
+  const followingProfiles = userFollowingIds.length
+    ? await User.find({ _id: { $in: userFollowingIds } }).select(
+        "name avatarUrl alias",
+      )
+    : [];
+
+  const redakcjaUser = await User.findOne({ alias: "redakcja" })
+    .select("_id")
+    .lean();
+
+  const helpPosts = redakcjaUser
+    ? await Post.find({
+        authorId: redakcjaUser._id,
+        visibility: "public",
+        isAbuseReport: { $ne: true },
+        isFactCheckReport: { $ne: true },
+      })
+        .select("_id title content createdAt")
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .lean()
+    : [];
+
+  const maxTopics = AI_CONFIG.MAX_TOPICS || 5;
+  const dailyTopics = await TopicOfTheDay.find({})
+    .sort({ importance: -1, fetchedAt: -1 })
+    .limit(maxTopics)
+    .lean();
+
+  return {
+    followingList: userFollowingIds.map((id) => id.toString()),
+    followingProfiles,
+    helpPosts,
+    dailyTopics,
+  };
+}
+
 // Strona główna
 async function getMain(req, res) {
   try {
     const limit = 10;
 
-    const { posts, totalPosts } = await getScopedPosts(req, {
-      scope: "home",
-      limit,
-    });
-
-    // Pobranie listy obserwowanych tylko dla lewego paska bocznego
-    let userFollowingIds = [];
-
-    if (req.dbUser) userFollowingIds = req.dbUser.following || [];
-
-    const followingProfiles = userFollowingIds.length
-      ? await User.find({ _id: { $in: userFollowingIds } }).select(
-          "name avatarUrl nickname",
-        )
-      : [];
-
-    const { TopicOfTheDay } = require("../tools/db");
-    // 1. Importujemy obiekt AI_CONFIG z pliku konfiguracyjnego
-    const { AI_CONFIG } = require("../config");
-    const maxTopics = AI_CONFIG.MAX_TOPICS || 5;
-
-    // 2. Podmieniamy sztywną cyfrę 5 na zmienną maxTopics w metodzie .limit()
-    // const dailyTopics = await TopicOfTheDay.find({}).sort({ createdAt: -1 }).limit(maxTopics).lean();
-    const dailyTopics = await TopicOfTheDay.find({})
-      .sort({ importance: -1, fetchedAt: -1 })
-      .limit(maxTopics)
-      .lean();
+    const [{ posts, totalPosts }, sidebarData] = await Promise.all([
+      getScopedPosts(req, { scope: "home", limit }),
+      getMainSidebarData(req),
+    ]);
 
     res.render("main", {
       title: "Strona główna",
       posts,
-      followingList: userFollowingIds.map((id) => id.toString()),
-      followingProfiles,
-      dailyTopics,
+      ...sidebarData,
       hasMore: totalPosts > limit,
       currentTab: "home",
     });
@@ -83,24 +103,18 @@ async function getMain(req, res) {
   }
 }
 
-//Posty obserwujących
+// Posty obserwowanych
 async function getFollowingFeed(req, res) {
   try {
-    const { posts } = await getScopedPosts(req, {
-      scope: "following",
-      limit: 50,
-    });
-
-    const dbUser = req.dbUser;
-    const followingProfiles = await User.find({
-      _id: { $in: dbUser.following },
-    }).select("displayName avatarUrl");
+    const [{ posts }, sidebarData] = await Promise.all([
+      getScopedPosts(req, { scope: "following", limit: 50 }),
+      getMainSidebarData(req),
+    ]);
 
     res.render("main", {
       title: "Obserwowani",
       posts,
-      followingList: dbUser.following.map((id) => id.toString()),
-      followingProfiles,
+      ...sidebarData,
       hasMore: false,
       currentTab: "following",
     });

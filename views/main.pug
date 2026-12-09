@@ -28,6 +28,8 @@ block content
                         button(type="submit" style="background: #1877f2; color: white; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 13.5px; cursor: pointer; width: 100%;") Szukaj
 
                 #sidebar-search-results.accordion-container(style="display: flex; flex-direction: column; gap: 8px; width: 100%;")
+            //- WIDOCZNE DLA WSZYSTKICH (ZALOGOWANYCH I GOŚCI)
+            include partials/help-feed.pug
 
         main.feed
             if user
