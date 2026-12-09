@@ -573,11 +573,9 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 // =========================================================================
-// AUTOMATYCZNE DOCZYTYWANIE ("POKAŻ WIĘCEJ") NA MOBILE PRZY PRZEWIJANIU W DÓŁ
+// AUTOMATYCZNE DOCZYTYWANIE ("POKAŻ WIĘCEJ") PRZY PRZEWIJANIU W DÓŁ (DESKTOP + MOBILE)
 // =========================================================================
 document.addEventListener("DOMContentLoaded", () => {
-  if (window.innerWidth > 900) return;
-
   const triggerLoadMoreIfReady = () => {
     const loadMoreContainer = document.getElementById("load-more-container");
     const loadMoreBtn = document.getElementById("load-more-btn");
@@ -596,7 +594,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
 
-  // 1. Reakcja natychmiastowa, gdy przycisk wejdzie w obszar ekranu (z zapasem 120px)
+  // 1. Reakcja natychmiastowa na desktopie i mobile, gdy przycisk zbliża się do krawędzi ekranu
   const loadMoreBtn = document.getElementById("load-more-btn");
   if (loadMoreBtn && "IntersectionObserver" in window) {
     const observer = new IntersectionObserver(
@@ -607,40 +605,42 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         });
       },
-      { rootMargin: "0px 0px 120px 0px", threshold: 0.1 },
+      { rootMargin: "0px 0px 250px 0px", threshold: 0.1 },
     );
     observer.observe(loadMoreBtn);
   }
 
-  // 2. Dodatkowe wyzwolenie gestem przesunięcia palca na samym dole strumienia
-  let pullStartY = 0;
-  document.addEventListener(
-    "touchstart",
-    (e) => {
-      pullStartY = e.changedTouches[0].screenY;
-    },
-    { passive: true },
-  );
+  // 2. Dodatkowe wyzwolenie gestem dotykowym na urządzeniach mobilnych
+  if (window.innerWidth <= 900) {
+    let pullStartY = 0;
+    document.addEventListener(
+      "touchstart",
+      (e) => {
+        pullStartY = e.changedTouches[0].screenY;
+      },
+      { passive: true },
+    );
 
-  document.addEventListener(
-    "touchend",
-    (e) => {
-      if (
-        document.body.classList.contains("has-left-sidebar") ||
-        document.body.classList.contains("has-right-sidebar")
-      ) {
-        return;
-      }
+    document.addEventListener(
+      "touchend",
+      (e) => {
+        if (
+          document.body.classList.contains("has-left-sidebar") ||
+          document.body.classList.contains("has-right-sidebar")
+        ) {
+          return;
+        }
 
-      const deltaY = pullStartY - e.changedTouches[0].screenY;
-      const nearBottom =
-        window.innerHeight + window.scrollY >=
-        document.documentElement.scrollHeight - 160;
+        const deltaY = pullStartY - e.changedTouches[0].screenY;
+        const nearBottom =
+          window.innerHeight + window.scrollY >=
+          document.documentElement.scrollHeight - 160;
 
-      if (deltaY > 40 && nearBottom) {
-        triggerLoadMoreIfReady();
-      }
-    },
-    { passive: true },
-  );
+        if (deltaY > 40 && nearBottom) {
+          triggerLoadMoreIfReady();
+        }
+      },
+      { passive: true },
+    );
+  }
 });
