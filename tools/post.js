@@ -465,7 +465,13 @@ async function getScopedPosts(req, options = {}) {
     .model("Post")
     .countDocuments(matchConditions);
 
-  return { posts, totalPosts };
+  return {
+    posts,
+    totalPosts,
+    hasMore: totalPosts > skip + posts.length,
+    feedScope: scope,
+    targetUserId: options.targetUserId ? String(options.targetUserId) : null,
+  };
 }
 
 /**

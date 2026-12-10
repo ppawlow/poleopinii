@@ -84,18 +84,15 @@ async function getMainSidebarData(req) {
 async function getMain(req, res) {
   try {
     const limit = 10;
-
-    const [{ posts, totalPosts }, sidebarData] = await Promise.all([
+    const [feedData, sidebarData] = await Promise.all([
       getScopedPosts(req, { scope: "home", limit }),
       getMainSidebarData(req),
     ]);
-
     res.render("main", {
       title: "Strona główna",
-      posts,
+      ...feedData,
       ...sidebarData,
-      hasMore: totalPosts > limit,
-      currentTab: "home",
+      currentTab: "main",
     });
   } catch (err) {
     console.error("Błąd ładowania strony głównej:", err);
@@ -106,16 +103,15 @@ async function getMain(req, res) {
 // Posty obserwowanych
 async function getFollowingFeed(req, res) {
   try {
-    const [{ posts }, sidebarData] = await Promise.all([
-      getScopedPosts(req, { scope: "following", limit: 50 }),
+    const limit = 10;
+    const [feedData, sidebarData] = await Promise.all([
+      getScopedPosts(req, { scope: "following", limit }),
       getMainSidebarData(req),
     ]);
-
     res.render("main", {
       title: "Obserwowani",
-      posts,
+      ...feedData,
       ...sidebarData,
-      hasMore: false,
       currentTab: "following",
     });
   } catch (err) {

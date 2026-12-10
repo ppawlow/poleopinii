@@ -514,9 +514,10 @@ async function postCreate(req, res) {
 
 async function postEdit(req, res) {
   const { title, content, visibility } = req.body;
+  let post = null;
   try {
     const dbUser = req.dbUser;
-    const post = await Post.findById(req.params.id);
+    post = await Post.findById(req.params.id);
     if (!post) return res.status(404).send("Nie znaleziono wpisu.");
     if (!post.isOwnedBy(dbUser)) {
       return res.status(403).send("Brak uprawnień do edycji tego wpisu.");
@@ -686,7 +687,7 @@ async function postEdit(req, res) {
     return res.sendStatus(200);
   } catch (err) {
     console.error("Błąd edycji posta:", err);
-    if (visibility === "public" && post && post.visibility !== "public") {
+    if (req.body?.visibility === "public" && post && post.visibility !== "public") {
       try {
         res.write(
           `data: ${JSON.stringify({ status: "error", error: "Wewnętrzny błąd serwera." })}\n\n`,
@@ -1013,25 +1014,41 @@ async function postLike(req, res) {
 // STRONICOWANIE
 async function getLoadMore(req, res) {
   try {
-    const skip = parseInt(req.query.skip) || 0;
+    const skip = Math.max(0, parseInt(req.query.skip, 10) || 0);
     const limit = 5;
-    const requestedScope =
-      req.query.scope === "editors" && req.dbUser?.role === "editor"
-        ? "editors"
-        : "home";
+    const rawScope = String(req.query.scope || "home");
+    const allowedScopes = ["home", "following", "editors", "profile"];
+    const scope = allowedScopes.includes(rawScope) ? rawScope : "home";
 
-    const { posts, totalPosts } = await getScopedPosts(req, {
-      scope: requestedScope,
+    // Weryfikacja uprawnień dla zakresów wymagających sesji/roli
+    if (scope === "editors" && !req.dbUser?.isEditor && !req.dbUser?.isAdmin) {
+      return res.status(403).json({ error: "Brak uprawnień." });
+    }
+    if (scope === "following" && !req.dbUser) {
+      return res.status(401).json({ error: "Wymagane logowanie." });
+    }
+
+    let targetUserId = null;
+    if (scope === "profile") {
+      if (!req.query.targetUserId || !ObjectId.isValid(req.query.targetUserId)) {
+        return res.status(400).json({ error: "Nieprawidłowy identyfikator autora." });
+      }
+      targetUserId = req.query.targetUserId;
+    }
+
+    const { posts, hasMore } = await getScopedPosts(req, {
+      scope,
+      targetUserId,
       skip,
       limit,
     });
 
-    const hasMore = totalPosts > skip + posts.length;
-    let htmlOutput = "";
-
     const { getProfileUrl, urlAliases, feedView } = res.locals;
+    // W pokoju redakcyjnym zawsze używamy widoku roboczego (akordeonu)
     const templateName =
-      feedView === "portal" ? "post-portal-card" : "post-card";
+      scope === "editors" || feedView !== "portal"
+        ? "post-card"
+        : "post-portal-card";
 
     const isUserAdmin =
       req.dbUser && typeof isAdminId === "function"
@@ -1041,8 +1058,9 @@ async function getLoadMore(req, res) {
       ? (req.dbUser.blocks || []).map((id) => id.toString())
       : [];
 
+    let htmlOutput = "";
     for (const post of posts) {
-      const renderContext = {
+      htmlOutput += renderPartial(templateName, {
         post,
         csrfToken: req.csrfToken(),
         user: res.locals.user,
@@ -1054,10 +1072,7 @@ async function getLoadMore(req, res) {
         isAdmin: isUserAdmin,
         DEFAULT_ASSETS,
         SERVICE_NAME,
-      };
-
-      const htmlSnippet = renderPartial(templateName, renderContext);
-      htmlOutput += htmlSnippet;
+      });
     }
 
     return res.json({ html: htmlOutput, hasMore });

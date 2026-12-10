@@ -638,12 +638,21 @@ function loadMorePostsChaser() {
     if (!btn || !wrapper) return resolve(false);
 
     const currentSkip = wrapper.querySelectorAll(".post-card").length;
-    const scope = window.location.pathname === "/editors" ? "editors" : "home";
+    const scope = btn.getAttribute("data-scope") || "home";
+    const targetUserId = btn.getAttribute("data-target-user-id") || "";
+
+    const params = new URLSearchParams({
+      skip: String(currentSkip),
+      scope,
+    });
+    if (targetUserId) {
+      params.set("targetUserId", targetUserId);
+    }
 
     btn.innerText = "Ładowanie...";
     btn.disabled = true;
 
-    fetch(`/posts/load-more?skip=${currentSkip}&scope=${scope}`)
+    fetch(`/posts/load-more?${params.toString()}`)
       .then((res) => res.json())
       .then((data) => {
         if (data.html) {
@@ -672,6 +681,7 @@ function loadMorePostsChaser() {
       });
   });
 }
+
 // ==========================================
 // 4. WYCOFYWANIE POSTÓW PUBLICZNYCH DO SZKICU (Z automatycznym otwieraniem akordeonu)
 // ==========================================

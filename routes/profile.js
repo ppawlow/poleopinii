@@ -288,12 +288,12 @@ async function postUpdateBio(req, res) {
 }
 
 // OŚ CZASU PROFILU
+// OŚ CZASU PROFILU
 async function getId(req, res) {
   try {
     let targetUserId = req.params.id;
 
     if (!ObjectId.isValid(targetUserId)) {
-      // Szukamy dokumentu użytkownika bezpośrednio po jego własnym polu alias
       const foundUserByAlias = await User.findOne({
         alias: targetUserId.toLowerCase(),
       });
@@ -309,22 +309,25 @@ async function getId(req, res) {
 
     let currentRank;
     if (targetUser.role === "editor") {
-      // Dla zatwierdzonych redaktorów wymuszamy stałą odznakę
-      currentRank = { name: "🌟 Redaktor Serwisu", color: "#9360f7", bg: "#f3ebff" };
+      currentRank = {
+        name: "🌟 Redaktor Serwisu",
+        color: "#9360f7",
+        bg: "#f3ebff",
+      };
     } else {
-      // Przypisanie rang standardowych lub statusu kandydata (jeśli lajki >= 100)
       currentRank =
         AUTHOR_RANKS.find((rank) => totalPublicLikes >= rank.minLikes) ||
         AUTHOR_RANKS[AUTHOR_RANKS.length - 1];
     }
-    
-    const { posts } = await getScopedPosts(req, {
+
+    // ZINTEGROWANE STRONICOWANIE (zwraca posts, totalPosts, hasMore, feedScope, targetUserId)
+    const feedData = await getScopedPosts(req, {
       scope: "profile",
       targetUserId: targetUser._id,
-      limit: 100,
+      limit: 10,
     });
 
-    // 3. Pobranie danych sesyjnych aktywnego (zalogowanego) użytkownika
+    // Pobranie danych sesyjnych aktywnego (zalogowanego) użytkownika
     let followingList = [];
     let userBlocks = [];
     const dbUser = req.dbUser;
@@ -336,7 +339,6 @@ async function getId(req, res) {
     const targetFollowingIds = targetUser.following || [];
     const followingFilter = { _id: { $in: targetFollowingIds } };
 
-    // Odfiltrowanie osób, które zablokowały właściciela profilu
     const usersWhoBlockedTarget = await User.find({
       blocks: targetUser._id,
     }).select("_id");
@@ -352,7 +354,6 @@ async function getId(req, res) {
       "name avatarUrl nickname",
     );
 
-    // 5. BEZPIECZNE POBIERANIE OBSERWUJĄCYCH
     const followersFilter = { following: targetUser._id };
     const targetBlocksList = targetUser.blocks || [];
     if (targetBlocksList.length > 0) {
@@ -363,18 +364,16 @@ async function getId(req, res) {
       "name avatarUrl nickname",
     );
 
-    // 6. BEZPIECZNE POBIERANIE ZABLOKOWANYCH (Pobieramy listę zablokowanych TYLKO dla profilu docelowego)
     const blockedProfiles = await User.find({
       _id: { $in: targetBlocksList },
     }).select("name avatarUrl nickname");
 
-    // 7. Renderowanie z jawnym przekazaniem czystych struktur danych do Pug
     res.render("profile", {
       title: `Profil ${targetUser.nickname || targetUser.name}`,
       profileUser: targetUser,
-      totalPublicLikes: totalPublicLikes,
+      totalPublicLikes,
       currentRank,
-      posts,
+      ...feedData,
       followingList,
       userBlocks,
       blockedProfiles,

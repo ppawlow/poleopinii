@@ -41,14 +41,7 @@ block content
                                 )
                                     i.fa-solid.fa-book-open
 
-                .accordion-container#accordion-posts-wrapper
-                    if posts && posts.length > 0
-                        each post in posts
-                            if feedView === 'portal'
-                                include partials/post-portal-card.pug
-                            else
-                                include partials/post-card.pug
-                    else
-                        .no-posts.empty-state-box Brak wpisów autora.
+                - var emptyFeedMessage = 'Brak wpisów autora.'
+                include partials/posts-feed.pug
 
         include partials/profile-contact-modal.pug

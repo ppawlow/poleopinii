@@ -1,0 +1,24 @@
+//- views/partials/posts-feed.pug
+- var activeScope = feedScope || 'home'
+- var useAccordionOnly = Boolean(forceAccordion || activeScope === 'editors')
+- var emptyMsg = emptyFeedMessage || 'Brak wpisów do wyświetlenia.'
+
+#accordion-posts-wrapper.accordion-container
+    if posts && posts.length > 0
+        each post in posts
+            if useAccordionOnly || feedView !== 'portal'
+                include post-card.pug
+            else
+                include post-portal-card.pug
+    else
+        .no-posts.empty-state-box(style=(activeScope === 'editors' ? 'font-style: italic;' : '')) #{emptyMsg}
+
+if hasMore
+    #load-more-container(style="text-align: center; margin-top: 20px;")
+        button#load-more-btn.action-btn(
+            type="button"
+            data-scope=activeScope
+            data-target-user-id=(targetUserId || '')
+            onclick="loadMorePosts()"
+            style=`border: 1px solid var(--border-input); color: ${activeScope === 'editors' ? 'var(--color-accent)' : '#1877f2'};`
+        ) Pokaż więcej

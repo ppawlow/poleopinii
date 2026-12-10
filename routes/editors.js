@@ -31,19 +31,17 @@ async function getMain(req, res) {
   try {
     const limit = 20;
 
-    // Pobieramy posty przeznaczone wyłącznie dla pokoju redaktorów
-    const { posts, totalPosts } = await getScopedPosts(req, {
+    // Pobieramy pełny obiekt feedData (zawiera posts, totalPosts, hasMore, feedScope: "editors")
+    const feedData = await getScopedPosts(req, {
       scope: "editors",
       limit,
     });
 
-    // Pobieramy pełną listę redaktorów dla lewego paska bocznego
     const editorsList = await User.find({ role: "editor" })
       .select("name avatarUrl nickname alias")
       .sort({ name: 1 })
       .lean();
 
-    // Pobieramy tematy dnia AI dla prawego paska bocznego
     const maxTopics = AI_CONFIG.MAX_TOPICS || 10;
     const dailyTopics = await TopicOfTheDay.find({})
       .sort({ importance: -1, fetchedAt: -1 })
@@ -52,12 +50,11 @@ async function getMain(req, res) {
 
     res.render("editors", {
       title: "Kolegium Redakcyjne (Wewnętrzne)",
-      posts,
+      ...feedData,
       editorsList,
       dailyTopics,
-      hasMore: totalPosts > limit,
       currentTab: "editors",
-      defaultVisibility: "editors" 
+      defaultVisibility: "editors",
     });
   } catch (err) {
     console.error("Błąd ładowania pokoju redakcyjnego:", err);
