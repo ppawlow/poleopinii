@@ -220,7 +220,7 @@ function insertMention(postId, authorDisplayName) {
     const nextValue = `@${cleanName} ` + inputField.value;
     if (nextValue.length > maxLen) {
       if (typeof window.Alert === "function") {
-        window.Alert(`Nie można dodać wzmianki — przekroczono limit ${maxLen} znaków.`, "Limit znaków");
+        window.Alert('Twój komentarz osiągnął maksymalną dopuszczalną długość. Skróć go, lub skorzystaj z opcji <strong>"Polemizuj"</strong>.');
       }
       return;
     }
@@ -647,7 +647,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 });
 
-// Pomocnik aktualizujący licznik i twardo przycinający tekst do limitu maxlength
+// Pomocnik aktualizujący licznik, twardo przycinający tekst do limitu maxlength i wyświetlający ostrzeżenie
 function bindCommentCharCounter(form) {
   if (!form) return;
   const textarea = form.querySelector('textarea[name="content"]');
@@ -655,12 +655,33 @@ function bindCommentCharCounter(form) {
   if (!textarea) return;
 
   const maxLen = parseInt(textarea.getAttribute("maxlength"), 10) || 2000;
+  let limitWarned = textarea.value.length >= maxLen;
+
+  const notifyLimitReached = () => {
+    if (limitWarned) return;
+    limitWarned = true;
+
+    const msg =
+      'Twój komentarz osiągnął maksymalną dopuszczalną długość. Skróć go, lub skorzystaj z opcji <strong>"Polemizuj"</strong>.';
+    if (typeof window.Alert === "function") {
+      window.Alert(msg, "Limit długości komentarza");
+    } else {
+      alert(msg.replace(/<\/?[^>]+(>|$)/g, ""));
+    }
+  };
 
   const updateCounter = () => {
     if (textarea.value.length > maxLen) {
       textarea.value = textarea.value.slice(0, maxLen);
     }
+
     const len = textarea.value.length;
+    if (len >= maxLen) {
+      notifyLimitReached();
+    } else {
+      limitWarned = false;
+    }
+
     if (counter) {
       counter.textContent = `${len} / ${maxLen}`;
       counter.style.color =
@@ -679,6 +700,19 @@ function bindCommentCharCounter(form) {
       textarea.style.height = "auto";
       textarea.style.height = textarea.scrollHeight + "px";
     });
+
+    // Obsługa próby dopisania kolejnego znaku, gdy pole ma już pełne 2000 znaków
+    textarea.addEventListener("beforeinput", (e) => {
+      if (
+        e.inputType &&
+        e.inputType.startsWith("insert") &&
+        textarea.value.length >= maxLen &&
+        textarea.selectionStart === textarea.selectionEnd
+      ) {
+        notifyLimitReached();
+      }
+    });
+
     textarea.dataset.counterAttached = "true";
   }
 

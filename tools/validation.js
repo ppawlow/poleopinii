@@ -500,7 +500,7 @@ tools.commentValidationRules = [
   body("content")
     .trim()
     .isLength({ min: 1, max: 2000 })
-    .withMessage("Komentarz musi mieć od 1 do 2000 znaków.")
+    .withMessage('Twój komentarz osiągnął maksymalną dopuszczalną długość. Skróć go, lub skorzystaj z opcji "Polemizuj"')
 ];
 
 tools.loginValidationRules = [
