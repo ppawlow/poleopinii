@@ -1,3 +1,5 @@
+- var maxCommentLen = 2000
+
 .comments-list-container(id=`comments-list-${post._id}`)
     if post.comments && post.comments.length > 0
         each comment in post.comments
@@ -28,10 +30,12 @@
                         p(id=`comment-text-${comment._id}` style="margin-top: 4px; margin-bottom: 0; white-space: pre-wrap;")= comment.content
                     
                     .comment-edit-form-block(id=`comment-edit-block-${comment._id}` style="display: none; margin: 4px 0; width: 100%;")
-                        form.comment-edit-form(action=`/posts/${post._id}/comments/${comment._id}/edit` method="POST" style="display: flex; align-items: flex-end; gap: 6px; width: 100%;")
+                        form.comment-edit-form(action=`/posts/${post._id}/comments/${comment._id}/edit` method="POST" style="display: flex; flex-direction: column; gap: 4px; width: 100%;")
                             input(type="hidden" name="_csrf" value=csrfToken)
-                            textarea(name="content" rows="1" style="flex: 1; padding: 8px 12px; border: 1px solid #1877f2; border-radius: 14px; outline: none; font-size: 14px; resize: none; overflow-y: hidden; font-family: inherit;")= comment.content
-                            button(type="submit" style="background: #1877f2; color: white; border: none; padding: 8px 16px; border-radius: 14px; font-weight: bold; cursor: pointer; font-size: 13px; height: 34px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;") Zapisz
+                            div(style="display: flex; align-items: flex-end; gap: 6px; width: 100%;")
+                                textarea(name="content" rows="1" maxlength=maxCommentLen style="flex: 1; padding: 8px 12px; border: 1px solid #1877f2; border-radius: 14px; outline: none; font-size: 14px; resize: none; overflow-y: hidden; font-family: inherit;")= comment.content
+                                button(type="submit" style="background: #1877f2; color: white; border: none; padding: 8px 16px; border-radius: 14px; font-weight: bold; cursor: pointer; font-size: 13px; height: 34px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;") Zapisz
+                            .comment-char-counter(style="font-size: 11px; color: var(--text-muted); text-align: right; padding-right: 76px;") #{(comment.content || '').length} / #{maxCommentLen}
 
                     .comment-actions-links(style="font-size: 12px; color: var(--text-muted); margin-top: 4px; display: flex; gap: 12px; padding-left: 8px; align-items: center; flex-wrap: wrap; width: 100%;")
                         if user
@@ -68,12 +72,14 @@
 
 if user
     if hasPermission(user, post.visibility, 'COMMENT') && (!userBlocks || !userBlocks.includes(String(post.authorId)))
-        form.comment-form.comment-submit-on-enter(action=`/posts/${post._id}/comment` method="POST" style="display: flex; align-items: flex-end; gap: 8px; width: 100%; margin-top: 12px;")
+        form.comment-form.comment-submit-on-enter(action=`/posts/${post._id}/comment` method="POST" style="display: flex; flex-direction: column; gap: 4px; width: 100%; margin-top: 12px;")
             input(type="hidden" name="_csrf" value=csrfToken)
-            img.comment-avatar(src=(user.avatarUrl || DEFAULT_ASSETS.avatar) style="margin-bottom: 4px; flex-shrink: 0;")
-            textarea(id=`comment-input-field-${post._id}` name="content" placeholder="Napisz komentarz..." rows="1" required autocomplete="off" style="resize: none; overflow-y: hidden; flex: 1; min-height: 36px; box-sizing: border-box;")
-            button(type="submit" title="Wyślij komentarz" style="background: none; border: none; color: #1877f2; cursor: pointer; padding: 8px; margin-bottom: 2px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;")
-                i.fa-solid.fa-paper-plane(style="font-size: 18px;")
+            div(style="display: flex; align-items: flex-end; gap: 8px; width: 100%;")
+                img.comment-avatar(src=(user.avatarUrl || DEFAULT_ASSETS.avatar) style="margin-bottom: 4px; flex-shrink: 0;")
+                textarea(id=`comment-input-field-${post._id}` name="content" placeholder="Napisz komentarz..." rows="1" maxlength=maxCommentLen required autocomplete="off" style="resize: none; overflow-y: hidden; flex: 1; min-height: 36px; box-sizing: border-box;")
+                button(type="submit" title="Wyślij komentarz" style="background: none; border: none; color: #1877f2; cursor: pointer; padding: 8px; margin-bottom: 2px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;")
+                    i.fa-solid.fa-paper-plane(style="font-size: 18px;")
+            .comment-char-counter(style="font-size: 11px; color: var(--text-muted); text-align: right; padding-right: 42px;") 0 / #{maxCommentLen}
     else if user.isSuspended
         .admin-alert-box.is-danger(style="margin-top: 12px; font-size: 13px; font-weight: 500; line-height: 1.4;")
             | ⛔ Nie możesz dodawać komentarzy, ponieważ Twoje konto jest tymczasowo zawieszone

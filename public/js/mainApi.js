@@ -70,7 +70,7 @@ async function handleAsyncCommentSubmit(form, csrfToken) {
     }
   } catch (urlErr) {
     const actionParts = form.action.split("/");
-    postId = actionParts[actionParts.indexOf("posts") + 1] || actionParts;
+    postId = actionParts[actionParts.indexOf("posts") + 1] || "";
   }
 
   const formData = new URLSearchParams(new FormData(form)).toString();
@@ -93,32 +93,25 @@ async function handleAsyncCommentSubmit(form, csrfToken) {
         const commentsWrapper = document.getElementById(`comments-wrapper-${postId}`);
 
         if (postCard && commentsWrapper) {
-          // Namierzamy nadrzędny kontener dyskusji (zdefiniowany w post-footer.pug)
           const targetBlock = commentsWrapper.querySelector(".article-comments-block");
-          
+
           if (targetBlock) {
-            // 1. Płynnie podmieniamy całą zawartość sekcji (komentarze + nagłówek + nowy formularz)
             targetBlock.innerHTML = data.html;
-            
-            // 2. KRYTYCZNA POPRAWKA: Re-inicjalizujemy słuchacze zdarzeń, aby nowo wstrzyknięte pole tekstowe 
-            // natychmiast zarejestrowało nasłuchiwanie zdarzeń (auto-resize oraz wysyłkę na klawisz Enter)
+
             if (typeof window.refreshAccordionListeners === "function") {
               window.refreshAccordionListeners();
             }
 
-            // 3. Pobieramy nowo wygenerowane pole tekstowe z dolnej części nowej struktury DOM
             const freshInputField = targetBlock.querySelector(`#comment-input-field-${postId}`);
             if (freshInputField) {
-              freshInputField.value = ""; // Bezwzględne wyczyszczenie wpisanej treści
-              freshInputField.style.height = "36px"; // Przywrócenie domyślnej, startowej wysokości pola
-              freshInputField.focus(); // Ponowne osadzenie kursora dla zachowania płynności mikro-UX
+              freshInputField.value = "";
+              freshInputField.style.height = "36px";
+              freshInputField.focus();
             }
           }
 
-          // Wyliczamy aktualny stan liczników na podstawie nowo wstrzykniętych kart `.comment-card`
           const freshCommentsCount = commentsWrapper.querySelectorAll(".comment-card").length;
 
-          // Aktualizacja dolnego paska statystyk na karcie głównej artykułu
           const commentsCountEl = document.getElementById(`comments-text-${postId}`);
           if (commentsCountEl && typeof liczebnik === "function") {
             commentsCountEl.innerHTML = liczebnik(freshCommentsCount, [
@@ -128,16 +121,39 @@ async function handleAsyncCommentSubmit(form, csrfToken) {
             ]);
           }
 
-          // Aktualizacja wewnętrznego nagłówka h3 rozwijanej sekcji dyskusyjnej
           const discussionHeadingEl = document.getElementById(`discussion-heading-${postId}`);
           if (discussionHeadingEl) {
             discussionHeadingEl.innerHTML = `Dyskusja (${freshCommentsCount})`;
           }
         }
       }
+    } else {
+      // Obsługa błędów HTTP (np. 400 Błąd walidacji długości, 403 Brak uprawnień / zawieszenie)
+      let errorMsg = "Nie udało się dodać komentarza.";
+      const contentType = response.headers.get("content-type") || "";
+
+      if (contentType.includes("application/json")) {
+        const errData = await response.json().catch(() => ({}));
+        if (errData.error) errorMsg = errData.error;
+      } else {
+        const errText = await response.text().catch(() => "");
+        if (errText) errorMsg = errText;
+      }
+
+      if (typeof window.Alert === "function") {
+        await window.Alert(errorMsg, "Błąd dodawania komentarza");
+      } else {
+        alert(errorMsg);
+      }
     }
   } catch (err) {
     console.error("Błąd podczas asynchronicznego dodawania komentarza przez AJAX:", err);
+    if (typeof window.Alert === "function") {
+      await window.Alert(
+        "Wystąpił błąd połączenia z serwerem. Sprawdź internet i spróbuj ponownie.",
+        "Błąd sieci",
+      );
+    }
   } finally {
     form.dataset.loading = "false";
     if (submitBtn) submitBtn.disabled = false;
@@ -451,29 +467,42 @@ async function handleAsyncCommentEditSubmit(form, csrfToken) {
     if (response.ok) {
       const data = await response.json();
       if (data.success) {
-        // Wyciągamy ID komentarza z sekcji ID nadrzędnego bloku edycji
         const editBlock = form.closest(".comment-edit-form-block");
         const commentId = editBlock.id.replace("comment-edit-block-", "");
-
         const textBlock = document.getElementById(`comment-text-${commentId}`);
 
         if (textBlock) {
-          // 1. Aktualizujemy treść w locie nowym oczyszczonym tekstem z serwera
           textBlock.innerText = data.content;
-
-          // 2. Przywracamy tryb widoku (chowamy edytor, pokazujemy zaktualizowany tekst)
           editBlock.style.display = "none";
           textBlock.style.display = "block";
         }
       }
     } else {
-      const errText = await response.text();
+      let errorMsg = "Nie udało się zapisać zmian w komentarzu.";
+      const contentType = response.headers.get("content-type") || "";
+
+      if (contentType.includes("application/json")) {
+        const errData = await response.json().catch(() => ({}));
+        if (errData.error) errorMsg = errData.error;
+      } else {
+        const errText = await response.text().catch(() => "");
+        if (errText) errorMsg = errText;
+      }
+
       if (typeof window.Alert === "function") {
-        window.Alert(errText, "Błąd edycji");
+        await window.Alert(errorMsg, "Błąd edycji");
+      } else {
+        alert(errorMsg);
       }
     }
   } catch (err) {
     console.error("Błąd sieciowy edycji komentarza:", err);
+    if (typeof window.Alert === "function") {
+      await window.Alert(
+        "Wystąpił błąd połączenia z serwerem. Spróbuj ponownie.",
+        "Błąd sieci",
+      );
+    }
   } finally {
     form.dataset.loading = "false";
     if (submitBtn) {
@@ -482,8 +511,6 @@ async function handleAsyncCommentEditSubmit(form, csrfToken) {
     }
   }
 }
-
-// public/js/mainApi.js -> Zaktualizowany blok dispatchera na samym dole pliku
 
 // =========================================================================
 // CENTRALNY DISPATCHER STRUMIENIA ZDARZEŃ FORMULARZY

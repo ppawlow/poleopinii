@@ -499,9 +499,8 @@ tools.postValidationRules = [
 tools.commentValidationRules = [
   body("content")
     .trim()
-    .isLength({ min: 1, max: 500 })
-    .withMessage("Komentarz musi mieć od 1 do 500 znaków.")
-    .escape(),
+    .isLength({ min: 1, max: 2000 })
+    .withMessage("Komentarz musi mieć od 1 do 2000 znaków.")
 ];
 
 tools.loginValidationRules = [

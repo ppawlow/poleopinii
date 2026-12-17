@@ -19,18 +19,16 @@ function initAccordionListeners() {
   });
 
   }
-  const commentForms = document.querySelectorAll(".comment-submit-on-enter");
+  const commentForms = document.querySelectorAll(".comment-submit-on-enter, .comment-edit-form");
   commentForms.forEach((form) => {
+    bindCommentCharCounter(form);
     if (!form.dataset.listenerAttached) {
       const textarea = form.querySelector('textarea[name="content"]');
       if (textarea) {
-        textarea.addEventListener("input", function () {
-          this.style.height = "auto";
-          this.style.height = this.scrollHeight + "px";
-        });
         form.addEventListener("submit", function () {
           setTimeout(() => {
             textarea.style.height = "auto";
+            bindCommentCharCounter(form);
           }, 50);
         });
       }
@@ -197,17 +195,12 @@ function toggleCommentEdit(commentId) {
   if (editBlock.style.display === "none") {
     editBlock.style.display = "block";
     textBlock.style.display = "none";
+    const form = editBlock.querySelector("form");
     const textarea = editBlock.querySelector('textarea[name="content"]');
+    if (form) bindCommentCharCounter(form);
     if (textarea) {
       textarea.style.height = "auto";
       textarea.style.height = textarea.scrollHeight + "px";
-      if (!textarea.dataset.resizeAttached) {
-        textarea.addEventListener("input", function () {
-          this.style.height = "auto";
-          this.style.height = this.scrollHeight + "px";
-        });
-        textarea.dataset.resizeAttached = true;
-      }
       textarea.focus();
       const val = textarea.value;
       textarea.value = "";
@@ -223,7 +216,16 @@ function insertMention(postId, authorDisplayName) {
   const inputField = document.getElementById(`comment-input-field-${postId}`);
   if (inputField) {
     const cleanName = authorDisplayName.trim();
-    inputField.value = `@${cleanName} ` + inputField.value;
+    const maxLen = parseInt(inputField.getAttribute("maxlength"), 10) || 2000;
+    const nextValue = `@${cleanName} ` + inputField.value;
+    if (nextValue.length > maxLen) {
+      if (typeof window.Alert === "function") {
+        window.Alert(`Nie można dodać wzmianki — przekroczono limit ${maxLen} znaków.`, "Limit znaków");
+      }
+      return;
+    }
+    inputField.value = nextValue;
+    inputField.dispatchEvent(new Event("input"));
     inputField.focus();
   }
 }
@@ -644,3 +646,41 @@ document.addEventListener("DOMContentLoaded", () => {
     );
   }
 });
+
+// Pomocnik aktualizujący licznik i twardo przycinający tekst do limitu maxlength
+function bindCommentCharCounter(form) {
+  if (!form) return;
+  const textarea = form.querySelector('textarea[name="content"]');
+  const counter = form.querySelector(".comment-char-counter");
+  if (!textarea) return;
+
+  const maxLen = parseInt(textarea.getAttribute("maxlength"), 10) || 2000;
+
+  const updateCounter = () => {
+    if (textarea.value.length > maxLen) {
+      textarea.value = textarea.value.slice(0, maxLen);
+    }
+    const len = textarea.value.length;
+    if (counter) {
+      counter.textContent = `${len} / ${maxLen}`;
+      counter.style.color =
+        len >= maxLen
+          ? "var(--alert-danger-text, #bc2525)"
+          : len >= maxLen * 0.9
+            ? "var(--alert-warning-text, #997404)"
+            : "var(--text-muted)";
+      counter.style.fontWeight = len >= maxLen * 0.9 ? "700" : "normal";
+    }
+  };
+
+  if (!textarea.dataset.counterAttached) {
+    textarea.addEventListener("input", () => {
+      updateCounter();
+      textarea.style.height = "auto";
+      textarea.style.height = textarea.scrollHeight + "px";
+    });
+    textarea.dataset.counterAttached = "true";
+  }
+
+  updateCounter();
+}
