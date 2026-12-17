@@ -477,16 +477,16 @@ tools.postValidationRules = [
   body("content")
     .notEmpty()
     .withMessage("Treść wpisu nie może być pusta.")
-    .isLength({ max: 150000 })
+    .isLength({ max: 200000 })
     .withMessage("Kod HTML wpisu jest zbyt rozbudowany.")
     .custom((value) => {
       const plainText = String(value)
         .replace(/<[^>]*>/g, "")
         .replace(/&nbsp;/gi, " ")
         .replace(/&[a-z0-9#]+;/gi, " ");
-      if (plainText.length > 20000) {
+      if (plainText.length > 25000) {
         throw new Error(
-          `Treść wpisu jest zbyt długa (${plainText.length} / 20 000 znaków).`
+          `Treść wpisu jest zbyt długa (${plainText.length} / 25 000 znaków).`
         );
       }
       return true;
