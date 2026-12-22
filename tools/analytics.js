@@ -466,6 +466,7 @@ async function getAnalyticsSummary(days = 30) {
 
 async function backfillDailyStatsFromLogs() {
   try {
+    const { AI_CONFIG } = require("../config");
     const SystemLog = mongoose.model("SystemLog");
     const logs = await SystemLog.find({})
       .select("userId action ipAddress createdAt")
@@ -473,16 +474,26 @@ async function backfillDailyStatsFromLogs() {
 
     if (!logs || logs.length === 0) return 0;
 
-    // Dni, które mają już pełne statystyki (zarówno odwiedziny, jak i niezerowe tokeny)
+    const priceIn = AI_CONFIG.PRICING?.INPUT_PER_1M ?? 3.0;
+    const priceOut = AI_CONFIG.PRICING?.OUTPUT_PER_1M ?? 15.0;
+
+    // Dni, które mają już zmigrowane wizyty, tokeny oraz koszt AI
     const fullyMigratedDocs = await DailyStats.find({
       backfilledFromLogs: true,
     })
-      .select("dateKey tokensTotal -_id")
+      .select("dateKey tokensTotal aiCostUsd -_id")
       .lean();
 
     const visitsMigratedKeys = new Set(fullyMigratedDocs.map((d) => d.dateKey));
     const tokensMigratedKeys = new Set(
-      fullyMigratedDocs.filter((d) => (d.tokensTotal || 0) > 0).map((d) => d.dateKey),
+      fullyMigratedDocs
+        .filter((d) => (d.tokensTotal || 0) > 0)
+        .map((d) => d.dateKey),
+    );
+    const costMigratedKeys = new Set(
+      fullyMigratedDocs
+        .filter((d) => (d.aiCostUsd || 0) > 0)
+        .map((d) => d.dateKey),
     );
 
     const buckets = new Map();
@@ -493,18 +504,22 @@ async function backfillDailyStatsFromLogs() {
 
       const needVisits = !visitsMigratedKeys.has(dateKey);
       const needTokens = !tokensMigratedKeys.has(dateKey);
-      if (!needVisits && !needTokens) continue;
+      const needCost = !costMigratedKeys.has(dateKey);
+
+      if (!needVisits && !needTokens && !needCost) continue;
 
       if (!buckets.has(dateKey)) {
         buckets.set(dateKey, {
           needVisits,
           needTokens,
+          needCost,
           totalVisits: 0,
           blockedVisits: 0,
           loggedInVisits: 0,
           tokensIn: 0,
           tokensOut: 0,
           tokensTotal: 0,
+          aiCostUsd: 0,
           ipHashes: new Set(),
         });
       }
@@ -512,25 +527,57 @@ async function backfillDailyStatsFromLogs() {
       const dayStat = buckets.get(dateKey);
       const actionStr = log.action || "";
 
-      // 1. Wyciąganie tokenów z logów CRON AI (In / Out / Total)
+      // 1. Odczyt jawnie zapisanego kosztu z nowszych logów (np. "Koszt: $0.01234")
+      const explicitCostMatch = actionStr.match(/Koszt:\s*\$([0-9.]+)/i);
+      const explicitCost = explicitCostMatch
+        ? parseFloat(explicitCostMatch[1]) || 0
+        : null;
+
+      // 2. Wyciąganie tokenów z logów CRON AI (In / Out / Total)
       const cronTokensMatch = actionStr.match(
         /Zużycie tokenów -> In:\s*(\d+)\s*\|\s*Out:\s*(\d+)\s*\|\s*Total:\s*(\d+)/i,
       );
       if (cronTokensMatch) {
+        const tIn = parseInt(cronTokensMatch[1], 10) || 0;
+        const tOut = parseInt(cronTokensMatch[2], 10) || 0;
+        const tTot = parseInt(cronTokensMatch[3], 10) || 0;
+
         if (dayStat.needTokens) {
-          dayStat.tokensIn += parseInt(cronTokensMatch[1], 10) || 0;
-          dayStat.tokensOut += parseInt(cronTokensMatch[2], 10) || 0;
-          dayStat.tokensTotal += parseInt(cronTokensMatch[3], 10) || 0;
+          dayStat.tokensIn += tIn;
+          dayStat.tokensOut += tOut;
+          dayStat.tokensTotal += tTot;
+        }
+        if (dayStat.needCost) {
+          dayStat.aiCostUsd +=
+            explicitCost !== null
+              ? explicitCost
+              : (tIn / 1_000_000) * priceIn + (tOut / 1_000_000) * priceOut;
         }
         continue;
       }
 
-      // 2. Wyciąganie łącznych tokenów ze starszych logów walidatora postów
-      const validatorTokensMatch = actionStr.match(/Zużycie tokenów:\s*(\d+)/i);
-      if (validatorTokensMatch && dayStat.needTokens) {
-        dayStat.tokensTotal += parseInt(validatorTokensMatch[1], 10) || 0;
+      // 3. Wyciąganie łącznych tokenów z logów walidatora/kreatora/fact-checkera
+      const validatorTokensMatch = actionStr.match(
+        /(?:Zużycie tokenów|Tokeny):\s*(\d+)/i,
+      );
+      if (validatorTokensMatch || explicitCost !== null) {
+        const tTot = validatorTokensMatch
+          ? parseInt(validatorTokensMatch[1], 10) || 0
+          : 0;
+
+        if (dayStat.needTokens && tTot > 0) {
+          dayStat.tokensTotal += tTot;
+        }
+        if (dayStat.needCost) {
+          // Jeśli w starszym logu było tylko "Zużycie tokenów: X", szacujemy koszt po stawce wejściowej
+          dayStat.aiCostUsd +=
+            explicitCost !== null
+              ? explicitCost
+              : (tTot / 1_000_000) * priceIn;
+        }
       }
 
+      // 4. Zliczanie wizyt i blokad
       if (dayStat.needVisits) {
         const isBlocked =
           actionStr.includes("[ODRZUCONO") ||
@@ -566,6 +613,9 @@ async function backfillDailyStatsFromLogs() {
         incFields.tokensOut = stats.tokensOut;
         incFields.tokensTotal = stats.tokensTotal;
       }
+      if (stats.needCost && stats.aiCostUsd > 0) {
+        incFields.aiCostUsd = stats.aiCostUsd;
+      }
 
       if (Object.keys(incFields).length === 0) continue;
 
@@ -594,7 +644,7 @@ async function backfillDailyStatsFromLogs() {
 
     if (migratedDaysCount > 0) {
       console.log(
-        `[ANALYTICS MIGRATION] Zaktualizowano statystyki i tokeny AI dla ${migratedDaysCount} dni z SystemLog.`,
+        `[ANALYTICS MIGRATION] Zaktualizowano statystyki, tokeny i koszty AI dla ${migratedDaysCount} dni z SystemLog.`,
       );
     }
 
