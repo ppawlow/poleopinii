@@ -120,26 +120,28 @@ async function postGenerateArticle(req, res){
     const prompt = `Temat wydania: ${topic.title}\nKrótkie kalendarium/fakty: ${topic.summary}\n\nOpracuj ten temat w formie pełnowymiarowego, głębokiego artykułu publicystycznego.`;
 
     // 1. ODPYTANIE WYBRANEGO W CONFIG DOSTAWCY LLM (Zasada spójności architektury systemu)
+   let generatedCostUsd = 0;
     if (PROVIDER.toLowerCase() === "gemini") {
       const { GoogleGenAI } = require("@google/genai");
       const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, apiVersion: "v1beta" });
       
       const response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
+        model: AI_CONFIG.GEMINI_MODEL,
         contents: prompt,
         config: {
+          thinkingConfig: { thinkingLevel: "medium" },
           systemInstruction: systemInstruction,
         }
       });
       generatedContentHtml = response.text;
-      // Dla Gemini:
+
       const meta = response.usageMetadata || {};
-      await recordAiTokens({
+      generatedCostUsd = await recordAiTokens({
         input: meta.promptTokenCount || 0,
         output: meta.candidatesTokenCount || 0,
+        thoughts: meta.thoughtsTokenCount || 0,
         total: meta.totalTokenCount || 0,
       });
-
     } else {
       const { OpenAI } = require("openai");
       const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
@@ -186,7 +188,7 @@ async function postGenerateArticle(req, res){
     // Rejestracja audytu
     await createLog(
       req,
-      `[AI KREATOR] Redaktor ${dbUser.name} wygenerował automatyczny szkic artykułu prasowego dla tematu: "${topic.title}"`
+      `[AI KREATOR] Redaktor ${dbUser.name} wygenerował automatyczny szkic artykułu prasowego dla tematu: "${topic.title}" (Koszt: $${generatedCostUsd.toFixed(5)})`
     );
 
     return res.json({
@@ -229,19 +231,17 @@ async function postCheck(req, res) {
 
     // Inicjalizacja instancji AI Gemini
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, apiVersion: "v1beta" });
-    
-    // Uruchamiamy odizolowany moduł fact-checkingu z groundingem w wyszukiwarce Google
     const factCheckAnalysis = await checkContentFacts(ai, post.title, post.content);
-    await recordAiTokens({
-      input: factCheckAnalysis.meta.promptTokenCount,
-      output: factCheckAnalysis.meta.candidatesTokenCount,
-      total: factCheckAnalysis.meta.totalTokenCount,
+    const costUsd = await recordAiTokens({
+      input: factCheckAnalysis.meta.promptTokenCount || 0,
+      output: factCheckAnalysis.meta.candidatesTokenCount || 0,
+      thoughts: factCheckAnalysis.meta.thoughtsTokenCount || 0,
+      total: factCheckAnalysis.meta.totalTokenCount || 0,
     });
 
-    // Rejestrujemy zapytanie w logu systemowym
     await createLog(
       req, 
-      `[ASYSTA REDAKTORSKA AI] Redaktor ${req.dbUser.name} wywołał fact-checking dla posta o ID: ${post._id} (autor: ${post.author})`
+      `[ASYSTA REDAKTORSKA AI] Redaktor ${req.dbUser.name} wywołał fact-checking dla posta o ID: ${post._id} (autor: ${post.author}) | Koszt: $${costUsd.toFixed(5)}`
     );
 
     // =========================================================================

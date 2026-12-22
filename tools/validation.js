@@ -5,7 +5,7 @@ const { rateLimit, ipKeyGenerator } = require("express-rate-limit");
 const { body, validationResult } = require("express-validator");
 const { ObjectId } = require("mongodb");
 const sanitizeHtml = require("sanitize-html");
-const { POST_VISIBILITY, PASSWORD_REGEX, ADMINS } = require("../config");
+const { POST_VISIBILITY, PASSWORD_REGEX, ADMINS, AI_CONFIG } = require("../config");
 const { verifyBufferSignature } = require("./db");
 const { renderMessage } = require("./pug2html");
 const { recordAiTokens } = require("./analytics");
@@ -225,9 +225,10 @@ Zwróć dane wyłącznie jako ustrukturyzowany obiekt JSON z polami:
   }
 
   const response = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
+    model: AI_CONFIG.GEMINI_MODEL,
     contents: contentsPayload,
     config: {
+      thinkingConfig: { thinkingLevel: "low" },
       systemInstruction: safetyInstruction,
       responseMimeType: "application/json",
       responseSchema: {
@@ -246,6 +247,7 @@ Zwróć dane wyłącznie jako ustrukturyzowany obiekt JSON z polami:
     meta: response.usageMetadata || {
       promptTokenCount: 0,
       candidatesTokenCount: 0,
+      thoughtsTokenCount: 0,
       totalTokenCount: 0,
     },
   };
@@ -263,10 +265,11 @@ tools.checkContentFacts = async function (ai, title, content) {
   - 'report' (szczegółowy, punktowy raport w języku polskim. Jeśli hasErrors wynosi true, wypisz konkretne błędy i podaj prawdę. Jeśli hasErrors wynosi false, napisz krótko: 'Weryfikacja pomyślna. Nie wykryto błędów faktograficznych.').`;
 
   const response = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
+    model: AI_CONFIG.GEMINI_MODEL,
     contents: fullTextToAnalyze,
     config: {
-      tools: [{ googleSearch: {} }], // Aktywacja Groundingu w chmurze Google
+      thinkingConfig: { thinkingLevel: "high" },
+      tools: [{ googleSearch: {} }],
       systemInstruction: factCheckInstruction,
       responseMimeType: "application/json",
       responseSchema: {
@@ -282,7 +285,12 @@ tools.checkContentFacts = async function (ai, title, content) {
 
   return {
     result: JSON.parse(response.text),
-    meta: response.usageMetadata || { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 }
+    meta: response.usageMetadata || {
+      promptTokenCount: 0,
+      candidatesTokenCount: 0,
+      thoughtsTokenCount: 0,
+      totalTokenCount: 0,
+    },
   };
 };
 
@@ -306,9 +314,7 @@ tools.validatePublicContent = async function (
     });
     const dbUser = req.dbUser;
     const executionEmail = dbUser ? dbUser.email : "Anonimowy Twórca";
-    const totalTokens = { input: 0, output: 0, total: 0 };
 
-    // Priorytet ma nowo przesłany plik z Multera (req.file), a przy publikacji szkicu — obraz zapisany wcześniej na dysku
     const imageToAudit =
       req.file && req.file.buffer
         ? { buffer: req.file.buffer, mimetype: req.file.mimetype }
@@ -320,15 +326,19 @@ tools.validatePublicContent = async function (
       content,
       imageToAudit,
     );
-    totalTokens.input += safetyData.meta.promptTokenCount;
-    totalTokens.output += safetyData.meta.candidatesTokenCount;
-    totalTokens.total += safetyData.meta.totalTokenCount;
-    await recordAiTokens(totalTokens);
+
+    const totalTokens = {
+      input: safetyData.meta.promptTokenCount || 0,
+      output: safetyData.meta.candidatesTokenCount || 0,
+      thoughts: safetyData.meta.thoughtsTokenCount || 0,
+      total: safetyData.meta.totalTokenCount || 0,
+    };
+    const costUsd = await recordAiTokens(totalTokens);
 
     if (!safetyData.result.approved) {
       await createLog(
         req,
-        `[AI MODERACJA - BLOKADA] Odrzucono post publiczny ("${title}"). Powód: ${safetyData.result.reason}`,
+        `[AI MODERACJA - BLOKADA] Odrzucono post publiczny ("${title}"). Powód: ${safetyData.result.reason} | Koszt: $${costUsd.toFixed(5)}`,
         executionEmail,
       );
       if (dbUser && typeof dbUser.updateOne === "function") {
@@ -354,9 +364,9 @@ tools.validatePublicContent = async function (
       );
     }
 
-   await createLog(
+    await createLog(
       req,
-      `[AI VALIDATOR - SUKCES] Post publiczny przeszedł audyt regulaminu ("${title}"). Zużycie tokenów -> In: ${totalTokens.input} | Out: ${totalTokens.output} | Total: ${totalTokens.total}`,
+      `[AI VALIDATOR - SUKCES] Post publiczny przeszedł audyt regulaminu ("${title}"). Koszt: $${costUsd.toFixed(5)} (Tokeny: ${totalTokens.total})`,
       executionEmail,
     );
     return {
@@ -377,6 +387,7 @@ tools.validatePublicContent = async function (
     };
   }
 };
+
 tools.validateId = function (idName) {
   return (req, res, next) => {
     const idValue = req.params[idName];

@@ -1405,10 +1405,11 @@ async function postReaderFactCheck(req, res) {
     // 4. Uruchamiamy model LLM (Gemini + Google Search Grounding)
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, apiVersion: "v1beta" });
     const factCheckAnalysis = await checkContentFacts(ai, originalPost.title, originalPost.content);
-    await recordAiTokens({
-      input: factCheckAnalysis.meta.promptTokenCount,
-      output: factCheckAnalysis.meta.candidatesTokenCount,
-      total: factCheckAnalysis.meta.totalTokenCount,
+    const costUsd = await recordAiTokens({
+      input: factCheckAnalysis.meta.promptTokenCount || 0,
+      output: factCheckAnalysis.meta.candidatesTokenCount || 0,
+      thoughts: factCheckAnalysis.meta.thoughtsTokenCount || 0,
+      total: factCheckAnalysis.meta.totalTokenCount || 0,
     });
 
     // 5. Zapisujemy raport jako oficjalny artykuł polemiczny przypisany do konta AI
@@ -1469,7 +1470,7 @@ async function postReaderFactCheck(req, res) {
     // Rejestracja w logu audytowym
     await createLog(
       req,
-      `[PUBLICZNY FACT-CHECK AI] Użytkownik ${dbUser.name} wywołał analizę dla posta o ID: ${originalPost._id}. Wygenerowano polemikę o ID: ${savedReport._id}`
+      `[PUBLICZNY FACT-CHECK AI] Użytkownik ${dbUser.name} wywołał analizę dla posta o ID: ${originalPost._id}. Wygenerowano polemikę o ID: ${savedReport._id} | Koszt: $${costUsd.toFixed(5)}`
     );
 
     return res.json({

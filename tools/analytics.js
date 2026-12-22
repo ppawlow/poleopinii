@@ -21,6 +21,7 @@ const dailyStatsSchema = new mongoose.Schema({
   tokensIn: { type: Number, default: 0 },
   tokensOut: { type: Number, default: 0 },
   tokensTotal: { type: Number, default: 0 },
+  aiCostUsd: { type: Number, default: 0 },
   uniqueIpHashes: [{ type: String }],
   backfilledFromLogs: { type: Boolean, default: false },
   updatedAt: { type: Date, default: Date.now },
@@ -366,6 +367,7 @@ async function getAnalyticsSummary(days = 30) {
       tokensIn: doc.tokensIn || 0,
       tokensOut: doc.tokensOut || 0,
       tokensTotal: doc.tokensTotal || 0,
+      aiCostUsd: doc.aiCostUsd || 0,
     };
   });
 
@@ -382,6 +384,7 @@ async function getAnalyticsSummary(days = 30) {
     tokensIn: 0,
     tokensOut: 0,
     tokensTotal: 0,
+    aiCostUsd: 0,
   };
 
   const totals = dailyRows.reduce(
@@ -395,6 +398,7 @@ async function getAnalyticsSummary(days = 30) {
       acc.tokensIn += r.tokensIn;
       acc.tokensOut += r.tokensOut;
       acc.tokensTotal += r.tokensTotal;
+      acc.aiCostUsd += r.aiCostUsd;
       return acc;
     },
     {
@@ -407,6 +411,7 @@ async function getAnalyticsSummary(days = 30) {
       tokensIn: 0,
       tokensOut: 0,
       tokensTotal: 0,
+      aiCostUsd: 0,
     },
   );
 
@@ -600,11 +605,18 @@ async function backfillDailyStatsFromLogs() {
   }
 }
 
-async function recordAiTokens({ input = 0, output = 0, total = 0 } = {}) {
+async function recordAiTokens({ input = 0, output = 0, thoughts = 0, total = 0 } = {}) {
+  const { AI_CONFIG } = require("../config");
   const inVal = Number(input) || 0;
-  const outVal = Number(output) || 0;
+  const outVal = (Number(output) || 0) + (Number(thoughts) || 0);
   const totVal = Number(total) || inVal + outVal;
-  if (inVal === 0 && outVal === 0 && totVal === 0) return;
+
+  if (inVal === 0 && outVal === 0 && totVal === 0) return 0;
+
+  const priceIn = AI_CONFIG.PRICING?.INPUT_PER_1M ?? 3.0;
+  const priceOut = AI_CONFIG.PRICING?.OUTPUT_PER_1M ?? 15.0;
+  const requestCostUsd =
+    (inVal / 1_000_000) * priceIn + (outVal / 1_000_000) * priceOut;
 
   const dateKey = getTodayWarsawKey();
   try {
@@ -615,6 +627,7 @@ async function recordAiTokens({ input = 0, output = 0, total = 0 } = {}) {
           tokensIn: inVal,
           tokensOut: outVal,
           tokensTotal: totVal,
+          aiCostUsd: requestCostUsd,
         },
         $set: { updatedAt: new Date() },
       },
@@ -623,6 +636,8 @@ async function recordAiTokens({ input = 0, output = 0, total = 0 } = {}) {
   } catch (err) {
     console.error("[ANALYTICS TOKENS ERROR]:", err.message);
   }
+
+  return requestCostUsd;
 }
 
 function unbanIpFromCache(ip) {

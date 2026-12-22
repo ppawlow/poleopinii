@@ -38,6 +38,7 @@ if analytics && analytics.dailyRows && analytics.dailyRows.length > 0
                     th(style="padding: 10px 12px; font-weight: 700; text-align: center;") Tokeny In
                     th(style="padding: 10px 12px; font-weight: 700; text-align: center;") Tokeny Out
                     th(style="padding: 10px 12px; font-weight: 700; text-align: center; color: #1877f2;") Tokeny Total
+                    th(style="padding: 10px 12px; font-weight: 700; text-align: center; color: #146c43;") Koszt AI
             tbody
                 each row in analytics.dailyRows
                     tr
@@ -52,5 +53,6 @@ if analytics && analytics.dailyRows && analytics.dailyRows.length > 0
                         td(style="padding: 10px 12px; text-align: center; color: var(--text-muted); font-family: monospace;" data-order=(row.tokensIn || 0)) #{(row.tokensIn || 0).toLocaleString('pl-PL')}
                         td(style="padding: 10px 12px; text-align: center; color: var(--text-muted); font-family: monospace;" data-order=(row.tokensOut || 0)) #{(row.tokensOut || 0).toLocaleString('pl-PL')}
                         td(style="padding: 10px 12px; text-align: center; font-weight: 700; color: #1877f2; font-family: monospace;" data-order=(row.tokensTotal || 0)) #{(row.tokensTotal || 0).toLocaleString('pl-PL')}
+                        td(style="padding: 10px 12px; text-align: center; font-weight: 700; color: var(--alert-success-text); font-family: monospace;" data-order=(row.aiCostUsd || 0)) $#{(row.aiCostUsd || 0).toFixed(4)}
 else
     .no-posts.empty-state-box Brak zgromadzonych statystyk odwiedzin. Dane zaczną pojawiać się automatycznie.

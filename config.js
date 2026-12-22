@@ -75,6 +75,11 @@ POST_VISIBILITY: ["public", "restricted", "private", "editors", "users"],
   ],
   AI_CONFIG: {
     DEFAULT_PROVIDER: process.env.AI_PROVIDER || "gemini",
+    GEMINI_MODEL: process.env.GEMINI_MODEL || "gemini-4-neon",
+        PRICING: {
+      INPUT_PER_1M: Number(process.env.AI_PRICE_INPUT_1M) || 3.0,
+      OUTPUT_PER_1M: Number(process.env.AI_PRICE_OUTPUT_1M) || 15.0,
+    },
 
     // Częstotliwość odpytywania w formacie CRON
     // Przykłady:

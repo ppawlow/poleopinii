@@ -95,9 +95,10 @@ async function fetchFromGemini(prompt, systemInstruction = null) {
     apiVersion: "v1beta",
   });
   const response = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
+    model: AI_CONFIG.GEMINI_MODEL,
     contents: prompt,
     config: {
+      thinkingConfig: { thinkingLevel: "low" },
       tools: [{ googleSearch: {} }],
       systemInstruction: systemInstruction,
       responseMimeType: "application/json",
@@ -146,15 +147,17 @@ async function fetchFromGemini(prompt, systemInstruction = null) {
   const metadata = response.usageMetadata || {
     promptTokenCount: 0,
     candidatesTokenCount: 0,
+    thoughtsTokenCount: 0,
     totalTokenCount: 0,
   };
 
   return {
     topics: content.topics,
     tokens: {
-      input: metadata.promptTokenCount,
-      output: metadata.candidatesTokenCount,
-      total: metadata.totalTokenCount,
+      input: metadata.promptTokenCount || 0,
+      output: metadata.candidatesTokenCount || 0,
+      thoughts: metadata.thoughtsTokenCount || 0,
+      total: metadata.totalTokenCount || 0,
     },
   };
 }
@@ -244,8 +247,10 @@ async function fetchAndSaveDailyTopics(forceReset = false) {
         maxTopics,
       );
 
+      const costUsd = await recordAiTokens(tokens);
+
       console.log(
-        `[AI NEWS] Przetworzono wpisy. Dodano nowych unikalnych dokumentów: ${newInsertedCount}. Zużycie tokenów -> In: ${tokens.input}, Out: ${tokens.output}, Total: ${tokens.total}`,
+        `[AI NEWS] Przetworzono wpisy. Dodano nowych unikalnych dokumentów: ${newInsertedCount}. Koszt: $${costUsd.toFixed(5)} (Tokeny: ${tokens.total})`,
       );
 
       const dummyReq = {
@@ -253,9 +258,9 @@ async function fetchAndSaveDailyTopics(forceReset = false) {
         session: { user: { email: `System-AI-${PROVIDER}` } },
       };
 
-      const logMessage = `[AI INTEGRACJA] Pomyślnie zsynchronizowano newsy (${PROVIDER.toUpperCase()}). Nowych unikalnych: ${newInsertedCount}. Zużycie tokenów -> In: ${tokens.input} | Out: ${tokens.output} | Total: ${tokens.total}`;
+      const logMessage = `[AI INTEGRACJA] Pomyślnie zsynchronizowano newsy (${PROVIDER.toUpperCase()}). Nowych unikalnych: ${newInsertedCount}. Koszt: $${costUsd.toFixed(5)} | Zużycie tokenów -> In: ${tokens.input} | Out: ${(tokens.output || 0) + (tokens.thoughts || 0)} | Total: ${tokens.total}`;
+      
       await createLog(dummyReq, logMessage);
-      await recordAiTokens(tokens);
 
       return { success: true, count: newInsertedCount };
     }
