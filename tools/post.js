@@ -36,7 +36,8 @@ const postSchema = new mongoose.Schema({
   visibility: { type: String, enum: POST_VISIBILITY, default: "public" },
   isAbuseReport: { type: Boolean, default: false },
   isFactCheckReport: { type: Boolean, default: false },
-  hasFactCheckErrors: { type: Boolean, default: false }, 
+  isFactCheckPending: { type: Boolean, default: false },
+  hasFactCheckErrors: { type: Boolean, default: false },
   isModeratorLocked: { type: Boolean, default: false },
   fbPostId: { type: String, default: null },
   fbLinkInjected: { type: Boolean, default: false },
@@ -286,6 +287,7 @@ async function getScopedPosts(req, options = {}) {
         isAbuseReport: 1,
         isFactCheckReport: 1,
         viewsCount: { $ifNull: ["$viewsCount", 0] },
+        isFactCheckPending: { $ifNull: ["$isFactCheckPending", false] },
         hasAiReport: { $gt: [{ $size: "$aiFactCheckDocs" }, 0] },
         parentPostTitle: {
           $ifNull: ["$parentPostDetails.title", "Wpis bez tytułu"],

@@ -23,6 +23,17 @@ mongoose
       await dbModules.DailyStats.syncIndexes();
       await dbModules.backfillDailyStatsFromLogs();
       await dbModules.BannedIp.syncIndexes();
+            // Czyszczenie osieroconych blokad weryfikacji AI przerwanych przez restart serwera
+      const resetResult = await dbModules.Post.updateMany(
+        { isFactCheckPending: true },
+        { $set: { isFactCheckPending: false } }
+      );
+      if (resetResult.modifiedCount > 0) {
+        console.log(
+          `[MONGODB] Odblokowano ${resetResult.modifiedCount} przerwanych weryfikacji faktograficznych AI.`
+        );
+      }
+
       console.log("[MONGODB] Indeksy kolekcji User i Post zsynchronizowane pomyślnie.");
     } catch (idxErr) {
       console.error("[MONGODB BŁĄD INDEKSÓW]: Nie udało się zbudować indeksów unikalnych:", idxErr.message);

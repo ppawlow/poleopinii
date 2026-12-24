@@ -661,23 +661,11 @@ window.executeReaderFactCheckWithConfirm = async function (postId, buttonElement
 };
 
 /**
- * Asynchroniczne wywołanie publicznej analityki tekstu
+ * Asynchroniczne wywołanie publicznej analityki tekstu (w tle, bez blokowania UI)
  */
 window.executeReaderFactCheckPayload = async function (postId, buttonElement) {
   const csrfToken = document.querySelector('meta[name="csrf-token"]').getAttribute("content");
-  
-  // Pobieramy instancję modalu ładowania z szablonu modal.pug
-  const loadingModal = document.getElementById("custom-loading-modal");
-  const loaderHeading = document.getElementById("loader-status-heading");
-  const loaderText = document.getElementById("loader-status-text");
 
-  if (loadingModal) {
-    if (loaderHeading) loaderHeading.innerText = "🤖 Trwa Fact-Checking AI w czasie rzeczywistym...";
-    if (loaderText) loaderText.innerText = "System analizuje artykuł, mapuje kluczowe tezy oraz weryfikuje dane faktograficzne w chmurze informacyjnej Google. Proszę czekać, to może potrwać około 15-30 sekund.";
-    loadingModal.style.display = "flex";
-  }
-
-  // Blokada przycisku przed double-tap
   buttonElement.disabled = true;
 
   try {
@@ -685,38 +673,28 @@ window.executeReaderFactCheckPayload = async function (postId, buttonElement) {
       method: "POST",
       headers: {
         "X-CSRF-Token": csrfToken,
-        "X-Requested-With": "XMLHttpRequest"
-      }
+        "X-Requested-With": "XMLHttpRequest",
+      },
     });
 
     if (response.ok) {
-      const data = await response.json();
-      if (loadingModal) loadingModal.style.display = "none";
-
-      // Przycisk znika na stałe (usuwamy z drzewa DOM)
-      buttonElement.remove();
+      // Podmieniamy przycisk na zablokowaną odznakę "Weryfikacja w toku..."
+      buttonElement.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span class="btn-text">Weryfikacja w toku...</span>';
+      buttonElement.style.cssText =
+        "background: var(--alert-warning-bg); color: var(--alert-warning-text); border: 1px solid var(--alert-warning-border); cursor: default; opacity: 0.85;";
+      buttonElement.removeAttribute("onclick");
 
       await window.Alert(
-        `<div style="text-align: left; line-height: 1.5;">
-          <p style="color: #146c43; font-weight: bold; margin-bottom: 6px;">🟢 Analiza ukończona!</p>
-          <p>${data.message}</p>
-         </div>`,
+        "Operacja w toku. Wynik weryfikacji będzie widoczny za kilka minut.",
         "Centrum Analityczne AI"
       );
-
-      // Przeładowujemy okno z kotwicą celującą bezpośrednio w nowo utworzony post polemiczny bota
-      window.location.href = `/posts/${postId}#factcheck-report-item-${data.reportPostId}`;
-      window.location.reload(true);
-
     } else {
-      if (loadingModal) loadingModal.style.display = "none";
       buttonElement.disabled = false;
       const errText = await response.text();
       window.Alert(`Nie udało się wywołać audytu AI: ${errText}`, "Błąd krytyczny");
     }
   } catch (err) {
     console.error("Błąd sieciowy Fact-Checkingu czytelnika:", err);
-    if (loadingModal) loadingModal.style.display = "none";
     buttonElement.disabled = false;
     window.Alert("Wystąpił błąd połączenia z serwerem operacyjnym.", "Błąd sieci");
   }

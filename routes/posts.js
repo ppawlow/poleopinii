@@ -1360,18 +1360,15 @@ async function postCreatePublicReport(req, res) {
   }
 }
 
-// Odizolowany publiczny endpoint żądania Fact-Checkingu AI przez czytelnika
+// routes/posts.js -> kompletna funkcja postReaderFactCheck
 async function postReaderFactCheck(req, res) {
   try {
     const postId = req.params.id;
-    const dbUser = req.dbUser; // Aktywny czytelnik
+    const dbUser = req.dbUser;
     if (dbUser.isSuspended) {
       return res.status(403).send("Twoje konto jest tymczasowo zawieszone.");
     }
-    const { GoogleGenAI } = require("@google/genai");
-    const { checkContentFacts } = require("../tools/validation");
 
-    // 1. Pobieramy oryginalny post
     const originalPost = await Post.findById(postId);
     if (!originalPost) {
       return res.status(404).send("Nie odnaleziono podanego artykułu.");
@@ -1385,14 +1382,12 @@ async function postReaderFactCheck(req, res) {
         .status(403)
         .send("Brak uprawnień: Weryfikacji faktograficznej podlegają wyłącznie artykuły publiczne.");
     }
-    
-    // 2. Namierzamy systemowe konto bota "AIsystent" w bazie danych
+
     const aiUser = await User.findOne({ normalizedEmail: "aisystent@poleopinii.pl" });
     if (!aiUser) {
       return res.status(500).send("Krytyczny błąd systemu: Profil wizualny AI nie został zainicjalizowany.");
     }
 
-    // 3. Sprawdzamy, czy dla tego posta istnieje już raport wygenerowany przez AI
     const existingAnalysis = await Post.findOne({
       parentPostId: originalPost._id,
       isFactCheckReport: true,
@@ -1402,86 +1397,141 @@ async function postReaderFactCheck(req, res) {
       return res.status(400).send("Ten post posiada już wygenerowany raport oceny wiarygodności.");
     }
 
-    // 4. Uruchamiamy model LLM (Gemini + Google Search Grounding)
-    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, apiVersion: "v1beta" });
-    const factCheckAnalysis = await checkContentFacts(ai, originalPost.title, originalPost.content);
-    const costUsd = await recordAiTokens({
-      input: factCheckAnalysis.meta.promptTokenCount || 0,
-      output: factCheckAnalysis.meta.candidatesTokenCount || 0,
-      thoughts: factCheckAnalysis.meta.thoughtsTokenCount || 0,
-      total: factCheckAnalysis.meta.totalTokenCount || 0,
-    });
-
-    // 5. Zapisujemy raport jako oficjalny artykuł polemiczny przypisany do konta AI
-    const titleWords = (originalPost.title || "Wpis bez tytułu")
-      .trim()
-      .split(/\s+/);
-      
-    const shortArticleTitle =
-      titleWords.length > 5
-        ? titleWords.slice(0, 5).join(" ") + "..."
-        : titleWords.join(" ");
-
-    const reportTitle = factCheckAnalysis.result.hasErrors
-      ? `⚠️ Korekta Faktograficzna AI: "${shortArticleTitle}"`
-      : `🟢 Certyfikat Wiarygodności AI: "${shortArticleTitle}"`;
-
-    const formattedContent = factCheckAnalysis.result.report
-      .split("\n")
-      .filter(line => line.trim().length > 0)
-      .map(line => `<p>${line.trim()}</p>`)
-      .join("");
-
-    const aiReportPost = new Post({
-      title: reportTitle,
-      author: aiUser.name,
-      authorEmail: aiUser.email,
-      authorId: aiUser._id,
-      authorAvatar: aiUser.avatarUrl,
-      content: formattedContent,
-      visibility: "public",
-      parentPostId: originalPost._id,
-      isAbuseReport: false,
-      isFactCheckReport: true,
-      hasFactCheckErrors: Boolean(factCheckAnalysis.result.hasErrors),
-    });
-
-    const savedReport = await aiReportPost.save();
-
-    // 6. Jeśli AI zakwestionowało prawdziwość treści, wysyłamy e-mail oraz powiadomienie w aplikacji
-    if (factCheckAnalysis.result.hasErrors) {
-      await mailer.sendFactCheckWarningEmail(originalPost, savedReport, req);
-
-      await createNotification({
-        senderId: aiUser._id,
-        recipientId: originalPost.authorId,
-        type: "factcheck_warning",
-        postId: savedReport._id,
-      });
-
-      req.ws?.sendNotification(originalPost.authorId, {
-        notificationType: "factcheck_warning",
-        senderName: aiUser.name,
-        postId: savedReport._id.toString(),
-        postTitle: savedReport.title,
-      });
-    }
-
-    // Rejestracja w logu audytowym
-    await createLog(
-      req,
-      `[PUBLICZNY FACT-CHECK AI] Użytkownik ${dbUser.name} wywołał analizę dla posta o ID: ${originalPost._id}. Wygenerowano polemikę o ID: ${savedReport._id} | Koszt: $${costUsd.toFixed(5)}`
+    // Atomowa blokada przed równoległym uruchomieniem analizy
+    const lockedPost = await Post.findOneAndUpdate(
+      { _id: originalPost._id, isFactCheckPending: { $ne: true } },
+      { $set: { isFactCheckPending: true } },
+      { new: true }
     );
 
-    return res.json({
+    if (!lockedPost) {
+      return res.status(409).send("Weryfikacja faktograficzna dla tego artykułu jest już w toku.");
+    }
+
+    const bgReqContext = {
+      ip: req.ip || "127.0.0.1",
+      protocol: req.protocol,
+      host: req.get("host"),
+      get: (header) => (header.toLowerCase() === "host" ? req.get("host") : undefined),
+      dbUser: req.dbUser,
+      ws: req.ws,
+    };
+
+    res.status(202).json({
       success: true,
-      message: "Analiza zakończona pomyślnie. Raport został dodany do sekcji polemik pod artykułem.",
-      reportPostId: savedReport._id
+      message: "Operacja w toku. Wynik weryfikacji będzie widoczny za kilka minut.",
     });
 
+    setImmediate(async () => {
+      try {
+        const { GoogleGenAI } = require("@google/genai");
+        const { checkContentFacts } = require("../tools/validation");
+
+        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, apiVersion: "v1beta" });
+        const factCheckAnalysis = await checkContentFacts(ai, originalPost.title, originalPost.content);
+        const costUsd = await recordAiTokens({
+          input: factCheckAnalysis.meta.promptTokenCount || 0,
+          output: factCheckAnalysis.meta.candidatesTokenCount || 0,
+          thoughts: factCheckAnalysis.meta.thoughtsTokenCount || 0,
+          total: factCheckAnalysis.meta.totalTokenCount || 0,
+        });
+
+        const titleWords = (originalPost.title || "Wpis bez tytułu")
+          .trim()
+          .split(/\s+/);
+
+        const shortArticleTitle =
+          titleWords.length > 5
+            ? titleWords.slice(0, 5).join(" ") + "..."
+            : titleWords.join(" ");
+
+        const reportTitle = factCheckAnalysis.result.hasErrors
+          ? `⚠️ Korekta Faktograficzna AI: "${shortArticleTitle}"`
+          : `🟢 Certyfikat Wiarygodności AI: "${shortArticleTitle}"`;
+
+        const formattedContent = factCheckAnalysis.result.report
+          .split("\n")
+          .filter((line) => line.trim().length > 0)
+          .map((line) => `<p>${line.trim()}</p>`)
+          .join("");
+
+        const aiReportPost = new Post({
+          title: reportTitle,
+          author: aiUser.name,
+          authorEmail: aiUser.email,
+          authorId: aiUser._id,
+          authorAvatar: aiUser.avatarUrl,
+          content: formattedContent,
+          visibility: "public",
+          parentPostId: originalPost._id,
+          isAbuseReport: false,
+          isFactCheckReport: true,
+          hasFactCheckErrors: Boolean(factCheckAnalysis.result.hasErrors),
+        });
+
+        const savedReport = await aiReportPost.save();
+
+        // Zdejmujemy flagę oczekiwania po zapisaniu gotowego raportu
+        await Post.updateOne(
+          { _id: originalPost._id },
+          { $set: { isFactCheckPending: false } }
+        );
+
+        // Powiadomienie dla autora artykułu (jeśli wykryto błędy)
+        if (factCheckAnalysis.result.hasErrors) {
+          await mailer.sendFactCheckWarningEmail(originalPost, savedReport, bgReqContext);
+
+          await createNotification({
+            senderId: aiUser._id,
+            recipientId: originalPost.authorId,
+            type: "factcheck_warning",
+            postId: savedReport._id,
+          });
+
+          bgReqContext.ws?.sendNotification(originalPost.authorId, {
+            notificationType: "factcheck_warning",
+            senderName: aiUser.name,
+            postId: savedReport._id.toString(),
+            parentPostId: originalPost._id.toString(),
+            postTitle: savedReport.title,
+          });
+        }
+
+        // Powiadomienie WebSocket (i wpis na liście zdarzeń) dla każdego zlecającego weryfikację
+        await createNotification({
+          senderId: aiUser._id,
+          recipientId: dbUser._id,
+          type: "factcheck_ready",
+          postId: originalPost._id,
+          commentId: savedReport._id,
+        });
+
+        bgReqContext.ws?.sendNotification(dbUser._id, {
+          notificationType: "factcheck_ready",
+          senderName: aiUser.name,
+          postId: originalPost._id.toString(),
+          reportPostId: savedReport._id.toString(),
+          postTitle: originalPost.title || "Wpis bez tytułu",
+        });
+
+        await createLog(
+          bgReqContext,
+          `[PUBLICZNY FACT-CHECK AI] Użytkownik ${dbUser.name} wywołał analizę dla posta o ID: ${originalPost._id}. Wygenerowano polemikę o ID: ${savedReport._id} | Koszt: $${costUsd.toFixed(5)}`
+        );
+      } catch (bgErr) {
+        // W razie błędu zdejmujemy blokadę, aby można było ponowić próbę
+        await Post.updateOne(
+          { _id: originalPost._id },
+          { $set: { isFactCheckPending: false } }
+        ).catch(() => {});
+        console.error("Błąd potoku Fact-Checking AI w tle:", bgErr);
+      }
+    });
   } catch (err) {
-    console.error("Błąd publicznego potoku Fact-Checking AI:", err);
-    return res.status(500).send("Wewnętrzny błąd serwera podczas analityki tekstu.");
+    console.error("Błąd inicjalizacji publicznego potoku Fact-Checking AI:", err);
+    if (!res.headersSent) {
+      return res.status(500).send("Wewnętrzny błąd serwera podczas inicjowania analityki tekstu.");
+    }
   }
 }
 

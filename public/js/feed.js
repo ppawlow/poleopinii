@@ -1513,8 +1513,20 @@ function initGlobalWebSocket() {
         playNotificationSound();
         triggerVisualNotificationAttention();
 
-        if (window.location.pathname === "/events") {
-          fetch("/events/api")
+        if (data.notificationType === "factcheck_ready" && data.postId) {
+          const pendingBtn = document.getElementById(`factcheck-btn-${data.postId}`);
+          if (pendingBtn) pendingBtn.remove();
+
+          // Jeśli użytkownik przegląda właśnie ten konkretny artykuł, przeładowujemy z kotwicą do gotowego raportu
+          if (window.location.pathname === `/posts/${data.postId}`) {
+            const anchor = data.reportPostId ? `#factcheck-report-item-${data.reportPostId}` : "";
+            window.location.href = `/posts/${data.postId}${anchor}`;
+            window.location.reload();
+            return;
+          }
+        }
+
+        if (window.location.pathname === "/events") {          fetch("/events/api")
             .then((res) => res.json())
             .then((resData) => {
               const eventsWrapper = document.getElementById(

@@ -22,6 +22,7 @@ const notificationSchema = new mongoose.Schema({
       "reply_post",
       "announcement",
       "factcheck_warning",
+      "factcheck_ready",
     ],
     required: true,
   },
