@@ -32,3 +32,32 @@
                         span.slider
     else
         .no-posts.empty-state-box Brak zdefiniowanych serwisów w config.js (SERVICE_SOCIALS).
+
+.info-box(style="padding: 16px; border: 1px solid var(--border-color); font-family: sans-serif; margin-top: 16px;")
+    - var isFactCheckOn = autoFactCheckEnabled !== false
+
+    div(style="border-bottom: 2px solid var(--border-color); padding-bottom: 10px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px;")
+        div(style="display: flex; align-items: center; gap: 8px;")
+            i.fa-solid.fa-scale-balanced(style="color: var(--color-primary); font-size: 16px;")
+            span(style="font-weight: 700; color: var(--text-main); text-transform: uppercase; font-size: 13px; letter-spacing: 0.5px;") Auto Fact-Check AI
+        span#auto-factcheck-badge.admin-pill(class=(isFactCheckOn ? 'is-success' : 'is-danger'))
+            | #{isFactCheckOn ? 'ON' : 'OFF'}
+
+    p(style="font-size: 12.5px; color: var(--text-muted); margin-bottom: 14px; line-height: 1.45;")
+        | Automatyczna weryfikacja faktograficzna nowych postów publicznych w tle. Wyłączenie natychmiast czyści zawieszone procesy weryfikacji.
+
+    .admin-social-row(style="padding: 10px 12px; gap: 10px;")
+        div(style="display: flex; align-items: center; gap: 10px; min-width: 0;")
+            i.fa-solid.fa-robot(style="color: #9360f7; font-size: 16px; flex-shrink: 0;")
+            div(style="min-width: 0;")
+                div(style="font-size: 13.5px; font-weight: 700; color: var(--text-main);") Weryfikacja w tle
+                span#auto-factcheck-status(style=`font-size: 11px; font-weight: 700; color: ${isFactCheckOn ? 'var(--alert-success-text)' : 'var(--alert-danger-text)'};`)
+                    | #{isFactCheckOn ? 'AKTYWNA' : 'WYŁĄCZONA'}
+
+        label.switch(title="Przełącz automatyczną weryfikację faktograficzną AI")
+            input(
+                type="checkbox"
+                checked=isFactCheckOn
+                onchange="toggleAutoFactCheckSlider(this)"
+            )
+            span.slider

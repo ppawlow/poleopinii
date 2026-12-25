@@ -10,6 +10,8 @@ const {
   createLog, 
   getSocialShareSettings, 
   updateSocialShareSetting,
+  getAutoFactCheckSetting,
+  updateAutoFactCheckSetting,
   BannedIp,
   activeBannedIpsCount,
   countAuthorPublicLikes,
@@ -27,6 +29,7 @@ module.exports = express.Router()
   .get("/", main)
   .get("/logs/api", getLogsApi)
   .post("/socials/toggle", postToggleSocialShare)
+  .post("/factcheck/toggle", postToggleAutoFactCheck)
   .delete("/banned-ips/:banId", validateId("banId"), deleteBannedIp)
   
   .use("/:dummy/:postId", validateId("postId"))
@@ -221,6 +224,8 @@ async function main(req, res) {
       today: analytics.todayStats,
     };
 
+    const autoFactCheckEnabled = await getAutoFactCheckSetting();
+
     res.render("admin", {
       title: "Panel Zarządzania Systemem",
       reports: reports || [],
@@ -236,6 +241,7 @@ async function main(req, res) {
       socialSettings,
       analytics,
       serverStatus,
+      autoFactCheckEnabled,
     });
   } catch (err) {
     console.error(err);
@@ -657,5 +663,38 @@ async function postUnsuspendUser(req, res) {
   } catch (err) {
     console.error("Błąd podczas zdejmowania zawieszenia:", err);
     return res.status(500).send("Błąd serwera.");
+  }
+}
+
+// routes/admin.js -> nowy handler obsługujący przełącznik
+async function postToggleAutoFactCheck(req, res) {
+  try {
+    const { enabled } = req.body;
+    const isEnabled = enabled === true || enabled === "true" || enabled === "on";
+
+    const updatedValue = await updateAutoFactCheckSetting(isEnabled);
+    let clearedCount = 0;
+
+    if (!updatedValue) {
+      const resetResult = await Post.updateMany(
+        { isFactCheckPending: true },
+        { $set: { isFactCheckPending: false } },
+      );
+      clearedCount = resetResult.modifiedCount || 0;
+    }
+
+    await createLog(
+      req,
+      `[ADMIN - AI] ${updatedValue ? "Włączono" : "Wyłączono"} automatyczną weryfikację faktograficzną AI.${!updatedValue ? ` Wyczyszczono zawieszone procesy: ${clearedCount}.` : ""}`,
+    );
+
+    return res.json({
+      success: true,
+      enabled: updatedValue,
+      clearedCount,
+    });
+  } catch (err) {
+    console.error("Błąd zmiany ustawienia Auto Fact-Check:", err);
+    return res.status(500).send("Błąd zapisu ustawienia weryfikacji AI.");
   }
 }

@@ -46,9 +46,26 @@ async function updateSocialShareSetting(platformId, isEnabled) {
 
   return current;
 }
+// tools/settings.js -> dodaj funkcje poniżej updateSocialShareSetting
+async function getAutoFactCheckSetting() {
+  const doc = await SystemSetting.findOne({ key: "auto_fact_check" }).lean();
+  return typeof doc?.value === "boolean" ? doc.value : true;
+}
+
+async function updateAutoFactCheckSetting(isEnabled) {
+  const enabledBool = Boolean(isEnabled);
+  await SystemSetting.findOneAndUpdate(
+    { key: "auto_fact_check" },
+    { $set: { value: enabledBool, updatedAt: new Date() } },
+    { upsert: true, returnDocument: "after" },
+  );
+  return enabledBool;
+}
 
 module.exports = {
   SystemSetting,
   getSocialShareSettings,
   updateSocialShareSetting,
+  getAutoFactCheckSetting,
+  updateAutoFactCheckSetting,
 };

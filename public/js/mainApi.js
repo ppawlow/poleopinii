@@ -649,7 +649,8 @@ window.executeReaderFactCheckWithConfirm = async function (postId, buttonElement
     return window.showAccountSuspendedAlert("Uruchamianie weryfikacji faktograficznej AI");
   }
   
-  const message = "Czy chcesz uruchomić zaawansowaną weryfikację faktograficzną dla tego niepublicznego wpisu? Algorytm Gemini przeszuka sieć za pomocą Google Search Grounding i zapisze raport pod artykułem. Tę akcję można wykonać tylko raz.";
+  const message =
+    "Czy chcesz uruchomić zaawansowaną weryfikację faktograficzną dla tego wpisu? Algorytm Gemini przeszuka sieć za pomocą Google Search Grounding i zapisze raport pod artykułem. Tę akcję można wykonać tylko raz.";
   
   const confirmed = typeof window.Confirm === "function"
     ? await window.Confirm(message, "Uruchomić Fact-Checking AI?")
@@ -663,6 +664,7 @@ window.executeReaderFactCheckWithConfirm = async function (postId, buttonElement
 /**
  * Asynchroniczne wywołanie publicznej analityki tekstu (w tle, bez blokowania UI)
  */
+// public/js/mainApi.js -> zaktualizowana funkcja executeReaderFactCheckPayload
 window.executeReaderFactCheckPayload = async function (postId, buttonElement) {
   const csrfToken = document.querySelector('meta[name="csrf-token"]').getAttribute("content");
 
@@ -678,11 +680,27 @@ window.executeReaderFactCheckPayload = async function (postId, buttonElement) {
     });
 
     if (response.ok) {
-      // Podmieniamy przycisk na zablokowaną odznakę "Weryfikacja w toku..."
+      // 1. Podmieniamy przycisk w stopce na zablokowaną odznakę "Weryfikacja w toku..."
       buttonElement.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span class="btn-text">Weryfikacja w toku...</span>';
       buttonElement.style.cssText =
         "background: var(--alert-warning-bg); color: var(--alert-warning-text); border: 1px solid var(--alert-warning-border); cursor: default; opacity: 0.85;";
       buttonElement.removeAttribute("onclick");
+
+      // 2. Dodajemy ruchomą ikonkę przy tytule posta (jeśli jeszcze nie istnieje)
+      if (!document.getElementById(`factcheck-title-spinner-${postId}`)) {
+        const cardTitleEl = document.getElementById(`title-text-${postId}`);
+        const singleTitleEl = document.querySelector(`#post-${postId} .portal-single-title`);
+        const targetTitleEl = cardTitleEl || singleTitleEl;
+
+        if (targetTitleEl) {
+          const fontSize = singleTitleEl && !cardTitleEl ? "20px" : "15px";
+          const marginLeft = singleTitleEl && !cardTitleEl ? "10px" : "8px";
+          targetTitleEl.insertAdjacentHTML(
+            "beforeend",
+            `<span class="factcheck-title-spinner" id="factcheck-title-spinner-${postId}" title="Trwa weryfikacja faktograficzna AI w tle" style="margin-left: ${marginLeft}; font-size: ${fontSize}; color: var(--alert-warning-text); vertical-align: middle;"><i class="fa-solid fa-spinner fa-spin"></i></span>`
+          );
+        }
+      }
 
       await window.Alert(
         "Operacja w toku. Wynik weryfikacji będzie widoczny za kilka minut.",

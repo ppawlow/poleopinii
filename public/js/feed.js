@@ -1491,11 +1491,17 @@ function handleWsEditComment(data) {
   }
 }
 
+// public/js/feed.js -> zaktualizowana funkcja handleWsFactCheckCompleted
 function handleWsFactCheckCompleted(data) {
   if (!data.postId) return;
 
   const pendingBtn = document.getElementById(`factcheck-btn-${data.postId}`);
   if (pendingBtn) pendingBtn.remove();
+
+  const titleSpinner = document.getElementById(
+    `factcheck-title-spinner-${data.postId}`,
+  );
+  if (titleSpinner) titleSpinner.remove();
 
   if (window.location.pathname === `/posts/${data.postId}`) {
     const anchor = data.reportPostId

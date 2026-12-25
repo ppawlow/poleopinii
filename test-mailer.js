@@ -2,6 +2,7 @@ require("dotenv").config();
 const mongoose = require("mongoose");
 const mailer = require("./tools/mailer");
 const config = require("./config");
+const { formatFactCheckReportHtml } = require("./tools/validation");
 
 const TARGET_TEST_EMAIL = process.env.TEST_MAIL; 
 
@@ -57,15 +58,31 @@ const mockReport = {
   abuseCategory: "general"
 };
 
+// test-mailer.js -> zaktualizowany obiekt mockFactCheckReport
 const mockFactCheckReport = {
   _id: new mongoose.Types.ObjectId("6adeff567d07c910c127ed5f"),
-  title: "⚠️ Korekta Faktograficzna AI: \"Fikcyjny Artykuł Testowy\"",
+  title: '⚠️ Korekta Faktograficzna AI: "Fikcyjny Artykuł Testowy"',
   author: "AIsystent",
   authorEmail: "aisystent@poleopinii.pl",
   parentPostId: mockPost._id,
   isFactCheckReport: true,
   hasFactCheckErrors: true,
-  content: "<p>1. W artykule podano błędną datę wejścia ustawy w życie (2022 zamiast 2024).</p><p>2. Przytoczone dane statystyczne GUS dotyczą III kwartału, a nie całego roku kalendarzowego.</p>"
+  content: formatFactCheckReportHtml({
+    hasErrors: true,
+    summary: "Wykryto 2 niezgodności faktograficzne wymagające sprostowania:",
+    findings: [
+      {
+        quote: "Ustawa weszła w życie 1 stycznia 2022 roku i objęła wszystkich przedsiębiorców.",
+        correction:
+          "W rzeczywistości ustawa zaczęła obowiązywać 1 lipca 2024 roku i dotyczy wyłącznie podmiotów zatrudniających powyżej 50 pracowników.",
+      },
+      {
+        quote: "Przytoczone dane GUS dotyczą całego roku kalendarzowego.",
+        correction:
+          "Według oficjalnych komunikatów GUS przywołane statystyki obejmują wyłącznie III kwartał danego roku.",
+      },
+    ],
+  }),
 };
 
 const mockReq = {

@@ -688,3 +688,62 @@ window.executeUnsuspendUser = async function (userId) {
   });
   if (res.ok) window.location.reload();
 };
+
+// public/js/adminApi.js -> dopisz na końcu pliku
+window.toggleAutoFactCheckSlider = async function (checkbox) {
+  checkbox.disabled = true;
+  const csrfToken = document
+    .querySelector('meta[name="csrf-token"]')
+    ?.getAttribute("content");
+
+  const statusLabel = document.getElementById("auto-factcheck-status");
+  const badge = document.getElementById("auto-factcheck-badge");
+
+  try {
+    const response = await fetch("/admin/factcheck/toggle", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrfToken,
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: JSON.stringify({ enabled: checkbox.checked }),
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      if (statusLabel) {
+        statusLabel.textContent = checkbox.checked ? "AKTYWNA" : "WYŁĄCZONA";
+        statusLabel.style.color = checkbox.checked
+          ? "var(--alert-success-text)"
+          : "var(--alert-danger-text)";
+      }
+      if (badge) {
+        badge.textContent = checkbox.checked ? "ON" : "OFF";
+        badge.classList.toggle("is-success", checkbox.checked);
+        badge.classList.toggle("is-danger", !checkbox.checked);
+      }
+      if (!checkbox.checked && typeof window.Alert === "function") {
+        const extraInfo =
+          data.clearedCount > 0
+            ? `<br><br>Wyczyszczono zawieszone procesy weryfikacji: <b>${data.clearedCount}</b>.`
+            : "<br><br>Brak zawieszonych procesów weryfikacji w kolejce.";
+        await window.Alert(
+          `Automatyczna weryfikacja faktograficzna AI została wyłączona.${extraInfo}`,
+          "Ustawienia AI",
+        );
+      }
+    } else {
+      checkbox.checked = !checkbox.checked;
+      const errText = await response.text();
+      if (typeof window.Alert === "function") {
+        await window.Alert(`Błąd zapisu ustawienia: ${errText}`, "Błąd serwera");
+      }
+    }
+  } catch (err) {
+    console.error("Błąd sieciowy przełącznika Auto Fact-Check:", err);
+    checkbox.checked = !checkbox.checked;
+  } finally {
+    checkbox.disabled = false;
+  }
+};

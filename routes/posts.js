@@ -442,9 +442,17 @@ async function postEdit(req, res) {
     await post.save();
 
     if (isChangingToPublic && !post.isAbuseReport) {
-      scheduleFactCheckInBackground(post, req, null).catch((err) =>
-        console.error("[postEdit] Błąd uruchomienia fact-checkingu w tle:", err),
-      );
+      const { getAutoFactCheckSetting } = require("../tools/db");
+      const isAutoFactCheckOn = await getAutoFactCheckSetting();
+      if (isAutoFactCheckOn) {
+        scheduleFactCheckInBackground(post, req, null).catch((err) =>
+          console.error("[postEdit] Błąd uruchomienia fact-checkingu w tle:", err),
+        );
+      } else if (!post.isModeratorLocked) {
+        publishToAllSocials(post, req).catch((err) =>
+          console.error("[postEdit] Błąd publikacji w social media:", err),
+        );
+      }
     }
 
     if (isChangingToPublic) {
@@ -1139,14 +1147,6 @@ async function postReaderFactCheck(req, res) {
       return res.status(403).send("Twoje konto jest tymczasowo zawieszone.");
     }
 
-    if (!dbUser.isEditor) {
-      return res
-        .status(403)
-        .send(
-          "Brak uprawnień: Ręczna weryfikacja faktograficzna jest dostępna wyłącznie dla Redaktorów Serwisu.",
-        );
-    }
-
     const originalPost = await Post.findById(postId);
     if (!originalPost) {
       return res.status(404).send("Nie odnaleziono podanego artykułu.");
@@ -1156,14 +1156,6 @@ async function postReaderFactCheck(req, res) {
       return res
         .status(403)
         .send("Ten typ wpisu nie podlega weryfikacji faktograficznej.");
-    }
-
-    if (originalPost.visibility === "public") {
-      return res
-        .status(400)
-        .send(
-          "Posty publiczne są weryfikowane faktograficznie automatycznie po publikacji.",
-        );
     }
 
     const postAuthor = await User.findById(originalPost.authorId);
@@ -1197,7 +1189,7 @@ async function postReaderFactCheck(req, res) {
     });
   } catch (err) {
     console.error(
-      "Błąd inicjalizacji redaktorskiego potoku Fact-Checking AI:",
+      "Błąd inicjalizacji potoku Fact-Checking AI:",
       err,
     );
     if (!res.headersSent) {
@@ -1273,9 +1265,9 @@ async function scheduleFactCheckInBackground(
   }
 
   const bgReqContext = buildBackgroundReqContext(req);
-  const logInitiator = triggeredByUser
-    ? `Redaktor ${triggeredByUser.name}`
-    : `Automat publikacji (autor: ${targetPost.author})`;
+const logInitiator = triggeredByUser
+  ? `Użytkownik ${triggeredByUser.name}`
+  : `Automat publikacji (autor: ${targetPost.author})`;
 
   setImmediate(async () => {
     try {
@@ -1565,11 +1557,25 @@ async function resolveParentPostContext(dbUser, parentPostId, requestedVisibilit
   };
 }
 
+// routes/posts.js -> zaktualizowana funkcja dispatchPostCreationSideEffects
 async function dispatchPostCreationSideEffects(savedPost, dbUser, req, isSelfContinuation) {
   if (savedPost.visibility === "public" && !savedPost.isAbuseReport) {
-    scheduleFactCheckInBackground(savedPost, req, null).catch((err) =>
-      console.error("[postCreate] Błąd uruchomienia fact-checkingu w tle:", err),
-    );
+    const { getAutoFactCheckSetting } = require("../tools/db");
+    const isAutoFactCheckOn = await getAutoFactCheckSetting();
+
+    if (isAutoFactCheckOn) {
+      const scheduleRes = await scheduleFactCheckInBackground(savedPost, req, null).catch((err) => {
+        console.error("[postCreate] Błąd uruchomienia fact-checkingu w tle:", err);
+        return { started: false };
+      });
+      if (scheduleRes?.started) {
+        savedPost.isFactCheckPending = true;
+      }
+    } else if (!savedPost.isModeratorLocked) {
+      publishToAllSocials(savedPost, req).catch((err) =>
+        console.error("[postCreate] Błąd publikacji w social media:", err),
+      );
+    }
   }
 
   if (savedPost.visibility === "editors") {
@@ -1638,6 +1644,7 @@ function renderCreatedPostCardHtml(savedPost, dbUser, parentMeta, req, res) {
     parentPostId: savedPost.parentPostId,
     parentPostTitle: parentMeta.parentPostTitle,
     parentPostAuthorId: parentMeta.parentPostAuthorId,
+    isFactCheckPending: Boolean(savedPost.isFactCheckPending),
     likesCount: 0,
     viewsCount: 0,
     isLikedByMe: false,
