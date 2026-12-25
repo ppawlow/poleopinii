@@ -4,10 +4,22 @@ div(style="text-align: left; font-family: sans-serif; line-height: 1.5; max-widt
       | ⚠️ Wykryto potencjalne rozbieżności faktograficzne
     else
       | 🟢 Dane zweryfikowane pomyślnie
-  
-  div(style=`background: #f8f9fa; padding: 14px 16px; border-radius: 6px; border-left: 4px solid ${hasErrors ? '#bc2525' : '#146c43'}; font-size: 13.5px; white-space: pre-wrap; max-height: 380px; overflow-y: auto; color: #1c1e21; box-sizing: border-box; box-shadow: inset 0 1px 2px rgba(0,0,0,0.05);`)
-    | !{report}
-    
+
+  div(style=`background: #f8f9fa; padding: 14px 16px; border-radius: 6px; border-left: 4px solid ${hasErrors ? '#bc2525' : '#146c43'}; font-size: 13.5px; line-height: 1.55; max-height: 380px; overflow-y: auto; color: #1c1e21; box-sizing: border-box; box-shadow: inset 0 1px 2px rgba(0,0,0,0.05);`)
+    if summary
+      p(style=(hasErrors && findings && findings.length > 0 ? "margin: 0 0 10px 0;" : "margin: 0;"))= summary
+
+    if hasErrors && findings && findings.length > 0
+      ul(style="padding-left: 20px; margin: 0;")
+        each item in findings
+          - var cleanQuote = String(item.quote || '').replace(/^[„"']+|[”"']+$/g, '').trim()
+          li(style="margin-bottom: 10px; line-height: 1.55;")
+            strong „#{cleanQuote}”
+            |  — #{item.correction}
+    else if report
+      | !{report}
+    else if !summary
+      p(style="margin: 0;") Weryfikacja pomyślna. Nie wykryto błędów faktograficznych.
+
   p(style="font-size: 11.5px; color: #65676b; margin-top: 12px; font-style: italic; line-height: 1.4; border-top: 1px solid #e4e6eb; padding-top: 8px;")
     | *Uwaga: Ten raport ma charakter doradczy i pomocniczy. Artykuł nie został zablokowany ani automatycznie oznaczony w bazie danych.
-

@@ -205,6 +205,47 @@ async function postGenerateArticle(req, res){
 
 // routes/editors.js -> Nowy asynchroniczny endpoint asysty dziennikarskiej
 
+function escapeEditorHtml(text) {
+  return String(text || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function formatEditorFactCheckHtml(analysisResult) {
+  const findings = Array.isArray(analysisResult?.findings)
+    ? analysisResult.findings
+    : [];
+
+  const summaryText = escapeEditorHtml(
+    analysisResult?.summary ||
+      (analysisResult?.hasErrors
+        ? "Wykryto rozbieżności faktograficzne w treści artykułu:"
+        : "Weryfikacja pomyślna. Nie wykryto błędów faktograficznych."),
+  );
+
+  if (!analysisResult?.hasErrors || findings.length === 0) {
+    return `<p style="margin: 0;">${summaryText}</p>`;
+  }
+
+  const listItems = findings
+    .map((item) => {
+      const cleanQuote = escapeEditorHtml(
+        String(item.quote || "")
+          .replace(/^[„"']+|[”"']+$/g, "")
+          .trim(),
+      );
+      const cleanCorrection = escapeEditorHtml(
+        String(item.correction || "").trim(),
+      );
+      return `<li style="margin-bottom: 10px; line-height: 1.55;"><strong>„${cleanQuote}”</strong> — ${cleanCorrection}</li>`;
+    })
+    .join("");
+
+  return `<p style="margin: 0 0 10px 0;">${summaryText}</p><ul style="padding-left: 20px; margin: 0;">${listItems}</ul>`;
+}
+
 async function postCheck(req, res) {
   try {
     const { postId } = req.params;
@@ -224,14 +265,25 @@ async function postCheck(req, res) {
     });
 
     if (!posts || posts.length === 0) {
-      return res.status(403).send("Brak uprawnień: Nie możesz audytować artykułu, do którego nie masz dostępu.");
+      return res
+        .status(403)
+        .send(
+          "Brak uprawnień: Nie możesz audytować artykułu, do którego nie masz dostępu.",
+        );
     }
 
     const post = posts[0];
 
     // Inicjalizacja instancji AI Gemini
-    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, apiVersion: "v1beta" });
-    const factCheckAnalysis = await checkContentFacts(ai, post.title, post.content);
+    const ai = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: "v1beta",
+    });
+    const factCheckAnalysis = await checkContentFacts(
+      ai,
+      post.title,
+      post.content,
+    );
     const costUsd = await recordAiTokens({
       input: factCheckAnalysis.meta.promptTokenCount || 0,
       output: factCheckAnalysis.meta.candidatesTokenCount || 0,
@@ -240,27 +292,30 @@ async function postCheck(req, res) {
     });
 
     await createLog(
-      req, 
-      `[ASYSTA REDAKTORSKA AI] Redaktor ${req.dbUser.name} wywołał fact-checking dla posta o ID: ${post._id} (autor: ${post.author}) | Koszt: $${costUsd.toFixed(5)}`
+      req,
+      `[ASYSTA REDAKTORSKA AI] Redaktor ${req.dbUser.name} wywołał fact-checking dla posta o ID: ${post._id} (autor: ${post.author}) | Koszt: $${costUsd.toFixed(5)}`,
     );
 
-    // =========================================================================
-    // DYNAMICZNA INTEGRACJA Z SILNIKIEM WIDOKÓW (renderMessage)
-    // =========================================================================
+    const formattedReportHtml = formatEditorFactCheckHtml(
+      factCheckAnalysis.result,
+    );
+
     const compiledReportHtml = renderMessage("factCheckReport", {
       hasErrors: factCheckAnalysis.result.hasErrors,
-      report: factCheckAnalysis.result.report
+      summary: factCheckAnalysis.result.summary,
+      findings: factCheckAnalysis.result.findings,
     });
 
     return res.json({
       success: true,
       hasErrors: factCheckAnalysis.result.hasErrors,
-      report: compiledReportHtml // <--- Przesyłamy w pełni ustrukturyzowany, gotowy kod HTML
+      report: compiledReportHtml,
     });
-
   } catch (err) {
     console.error("Błąd potoku asysty redakcyjnej AI:", err);
-    return res.status(500).send("Wewnętrzny błąd serwera podczas analityki tekstu.");
+    return res
+      .status(500)
+      .send("Wewnętrzny błąd serwera podczas analityki tekstu.");
   }
 }
 

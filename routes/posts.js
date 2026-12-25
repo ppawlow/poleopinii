@@ -1280,7 +1280,10 @@ async function scheduleFactCheckInBackground(
   setImmediate(async () => {
     try {
       const { GoogleGenAI } = require("@google/genai");
-      const { checkContentFacts } = require("../tools/validation");
+      const {
+        checkContentFacts,
+        formatFactCheckReportHtml,
+      } = require("../tools/validation");
 
       const ai = new GoogleGenAI({
         apiKey: process.env.GEMINI_API_KEY,
@@ -1310,11 +1313,9 @@ async function scheduleFactCheckInBackground(
         ? `⚠️ Korekta Faktograficzna AI: "${shortArticleTitle}"`
         : `🟢 Certyfikat Wiarygodności AI: "${shortArticleTitle}"`;
 
-      const formattedContent = factCheckAnalysis.result.report
-        .split("\n")
-        .filter((line) => line.trim().length > 0)
-        .map((line) => `<p>${line.trim()}</p>`)
-        .join("");
+      const formattedContent = formatFactCheckReportHtml(
+        factCheckAnalysis.result,
+      );
 
       const aiReportPost = new Post({
         title: reportTitle,

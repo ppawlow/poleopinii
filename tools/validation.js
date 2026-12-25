@@ -256,13 +256,19 @@ Zwróć dane wyłącznie jako ustrukturyzowany obiekt JSON z polami:
 /**
  * ETAP 2: Autodetekcja błędów faktograficznych (Fact-Checking z Google Search)
  */
+// tools/validation.js -> zaktualizowana funkcja tools.checkContentFacts
 tools.checkContentFacts = async function (ai, title, content) {
-  const fullTextToAnalyze = `Tytuł: ${title}\nTreść: ${content.replace(/<\/?[^>]+(>|$)/g, "")}`;
-  const factCheckInstruction = `Jesteś niezależnym, obiektywnym ekspertem weryfikującym fakty (Fact-checker). 
-  Przeanalizuj przesłany artykuł prasowy pod względem faktograficznym. Wykryj wszelkie kłamstwa, rażące manipulacje, nieprawdziwe daty, błędne nazwiska lub zmyślone wydarzenia historyczne/polityczne.
-  Zwróć dane wyłącznie jako ustrukturyzowany obiekt JSON zawierający pola:
-  - 'hasErrors' (wartość Boolean: true jeśli wykryto błędy faktograficzne lub fake news, false jeśli informacje są prawdziwe).
-  - 'report' (szczegółowy, punktowy raport w języku polskim. Jeśli hasErrors wynosi true, wypisz konkretne błędy i podaj prawdę. Jeśli hasErrors wynosi false, napisz krótko: 'Weryfikacja pomyślna. Nie wykryto błędów faktograficznych.').`;
+  const fullTextToAnalyze = `Tytuł: ${title}\nTreść: ${content.replace(/<\/?[^>]+(>|$)/g, " ").replace(/\s+/g, " ").trim()}`;
+  const factCheckInstruction = `Jesteś niezależnym, obiektywnym ekspertem weryfikującym fakty (Fact-checker).
+  Przeanalizuj przesłany artykuł prasowy pod względem faktograficznym przy użyciu narzędzia Google Search. Wykryj wszelkie kłamstwa, rażące manipulacje, nieprawdziwe daty, błędne nazwiska, przeinaczone statystyki lub zmyślone wydarzenia.
+
+  ZASADY ZWRACANIA WYNIKU:
+  - Jeśli artykuł zawiera błędy faktograficzne lub informacje wprowadzające w błąd, ustaw 'hasErrors' na true oraz wypełnij tablicę 'findings'.
+  - Każdy element w tablicy 'findings' musi reprezentować jedną, konkretną niezgodność z faktami i zawierać dwa pola:
+    1. 'quote': dokładny, dosłowny cytat zdania lub fragmentu z przesłanego artykułu, który wprowadza w błąd (bez cudzysłowów zewnętrznych — zostaną dodane automatycznie).
+    2. 'correction': zwięzłe, merytoryczne wyjaśnienie w języku polskim, na czym polega błąd i jakie są rzeczywiste fakty potwierdzone w źródłach.
+  - W polu 'summary' wpisz krótkie podsumowanie jednym zdaniem (np. „Wykryto 2 niezgodności faktograficzne wymagające sprostowania.” lub „Weryfikacja pomyślna. Nie wykryto błędów faktograficznych.”).
+  - Jeśli artykuł nie zawiera błędów faktograficznych, ustaw 'hasErrors' na false oraz zwróć pustą tablicę 'findings' ([]).`;
 
   const response = await ai.models.generateContent({
     model: AI_CONFIG.GEMINI_MODEL,
@@ -276,9 +282,20 @@ tools.checkContentFacts = async function (ai, title, content) {
         type: "OBJECT",
         properties: {
           hasErrors: { type: "BOOLEAN" },
-          report: { type: "STRING" },
+          summary: { type: "STRING" },
+          findings: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                quote: { type: "STRING" },
+                correction: { type: "STRING" },
+              },
+              required: ["quote", "correction"],
+            },
+          },
         },
-        required: ["hasErrors", "report"],
+        required: ["hasErrors", "summary", "findings"],
       },
     },
   });
@@ -798,4 +815,48 @@ tools.verifyRecaptcha = async function (token, remoteIp) {
     console.error("Krytyczny błąd połączenia z API reCAPTCHA Google:", err);
     return false;
   }
+};
+
+/**
+ * Formatuje ustrukturyzowany wynik analizy faktograficznej AI do czystego kodu HTML
+ * (podsumowanie + lista punktowana <ul><li> z wytłuszczonym cytatem z posta).
+ */
+tools.formatFactCheckReportHtml = function (analysisResult) {
+  const escapeHtml = (text) =>
+    String(text || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const findings = Array.isArray(analysisResult?.findings)
+    ? analysisResult.findings
+    : [];
+
+  const summaryText = escapeHtml(
+    analysisResult?.summary ||
+      (analysisResult?.hasErrors
+        ? "Wykryto rozbieżności faktograficzne w treści artykułu:"
+        : "Weryfikacja pomyślna. Nie wykryto błędów faktograficznych."),
+  );
+
+  if (!analysisResult?.hasErrors || findings.length === 0) {
+    return `<p>${summaryText}</p>`;
+  }
+
+  const listItems = findings
+    .map((item) => {
+      const cleanQuote = escapeHtml(
+        String(item.quote || "")
+          .replace(/^[„"']+|[”"']+$/g, "")
+          .trim(),
+      );
+      const cleanCorrection = escapeHtml(
+        String(item.correction || "").trim(),
+      );
+      return `<li style="margin-bottom: 12px; line-height: 1.55;"><strong>„${cleanQuote}”</strong> — ${cleanCorrection}</li>`;
+    })
+    .join("");
+
+  return `<p style="margin-bottom: 12px;">${summaryText}</p><ul style="padding-left: 20px; margin: 0;">${listItems}</ul>`;
 };
