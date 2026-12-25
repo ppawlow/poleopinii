@@ -31,7 +31,8 @@ module.exports = express.Router()
   .post("/socials/toggle", postToggleSocialShare)
   .post("/factcheck/toggle", postToggleAutoFactCheck)
   .delete("/banned-ips/:banId", validateId("banId"), deleteBannedIp)
-  
+  .delete("/factcheck-reports/:reportId", validateId("reportId"), deleteFactCheckReport)
+
   .use("/:dummy/:postId", validateId("postId"))
   .post("/posts/:postId/unlock", postUnlockModeratorFlag)
 
@@ -696,5 +697,66 @@ async function postToggleAutoFactCheck(req, res) {
   } catch (err) {
     console.error("Błąd zmiany ustawienia Auto Fact-Check:", err);
     return res.status(500).send("Błąd zapisu ustawienia weryfikacji AI.");
+  }
+}
+
+// routes/admin.js -> nowa funkcja deleteFactCheckReport
+async function deleteFactCheckReport(req, res) {
+  try {
+    const { reportId } = req.params;
+    const { Notification } = require("../tools/db");
+    const { publishToAllSocials } = require("../tools/socialPublisher");
+
+    const report = await Post.findById(reportId);
+    if (!report || !report.isFactCheckReport) {
+      return res.status(404).send("Nie odnaleziono raportu faktograficznego AI.");
+    }
+
+    const parentPostId = report.parentPostId;
+
+    // 1. Usuwamy powiązane powiadomienia oraz sam raport AI
+    await Notification.deleteMany({ postId: report._id });
+    await Post.findByIdAndDelete(report._id);
+
+    await createLog(
+      req,
+      `[MODERACJA AI] Administrator ${req.dbUser.name} usunął raport faktograficzny AI: "${report.title}" (ID: ${report._id})`,
+    );
+
+    // 2. Jeśli artykuł nadrzędny istnieje, jest publiczny i nie ma blokady,
+    // uruchamiamy publikację w mediach społecznościowych (publishToAllSocials pomija serwisy, gdzie post już jest)
+    if (parentPostId) {
+      const parentPost = await Post.findById(parentPostId);
+      if (
+        parentPost &&
+        parentPost.visibility === "public" &&
+        !parentPost.isAbuseReport &&
+        !parentPost.isModeratorLocked
+      ) {
+        const postAuthor = await User.findById(parentPost.authorId);
+        const publishReqContext = {
+          ip: req.ip || "127.0.0.1",
+          protocol: req.protocol,
+          host: req.get("host"),
+          get: (header) =>
+            header.toLowerCase() === "host" ? req.get("host") : undefined,
+          dbUser: postAuthor || req.dbUser,
+        };
+
+        publishToAllSocials(parentPost, publishReqContext).catch((err) =>
+          console.error(
+            "[deleteFactCheckReport] Błąd publikacji w mediach społecznościowych:",
+            err,
+          ),
+        );
+      }
+    }
+
+    return res.sendStatus(200);
+  } catch (err) {
+    console.error("Błąd podczas usuwania raportu faktograficznego AI:", err);
+    return res
+      .status(500)
+      .send("Wewnętrzny błąd serwera podczas usuwania raportu AI.");
   }
 }

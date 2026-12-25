@@ -4,7 +4,6 @@ include partials/dataTable.pug
 
 block append head
     link(rel="stylesheet" href="/css/admin.css?v=1")
-    script(src="/js/adminApi.js")
 
 mixin adminSection(panelId, iconClass, titleText, titleColor, badgeText, badgeClass, isOpen, isCardBg, tableTrigger, badgeId)
     .post-card.accordion-item.admin-panel-card(id=panelId)

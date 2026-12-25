@@ -747,3 +747,61 @@ window.toggleAutoFactCheckSlider = async function (checkbox) {
     checkbox.disabled = false;
   }
 };
+
+/**
+ * Asynchroniczne usunięcie raportu faktograficznego AI przez Administratora
+ * oraz uruchomienie publikacji artykułu w mediach społecznościowych.
+ */
+window.executeAdminDeleteFactCheckReport = async function (reportId) {
+  if (!reportId) return;
+
+  const message =
+    "Czy na pewno chcesz trwale usunąć ten raport faktograficzny AI? Po jego usunięciu pod artykułem ponownie pojawi się przycisk weryfikacji, a post publiczny zostanie udostępniony w mediach społecznościowych.";
+
+  const confirmed =
+    typeof window.Confirm === "function"
+      ? await window.Confirm(message, "Usuwanie raportu AI")
+      : confirm(message);
+
+  if (!confirmed) return;
+
+  const csrfToken = document
+    .querySelector('meta[name="csrf-token"]')
+    ?.getAttribute("content");
+
+  try {
+    const response = await fetch(`/admin/factcheck-reports/${reportId}`, {
+      method: "DELETE",
+      headers: {
+        "X-CSRF-Token": csrfToken,
+        "X-Requested-With": "XMLHttpRequest",
+      },
+    });
+
+    if (response.ok) {
+      if (typeof window.Alert === "function") {
+        await window.Alert(
+          "Raport faktograficzny AI został pomyślnie usunięty, a artykuł przekazano do publikacji w mediach społecznościowych.",
+          "Administracja AI",
+        );
+      }
+      window.location.reload();
+    } else {
+      const errText = await response.text();
+      if (typeof window.Alert === "function") {
+        window.Alert(
+          `Nie udało się usunąć raportu: ${errText}`,
+          "Błąd uprawnień",
+        );
+      }
+    }
+  } catch (err) {
+    console.error("Błąd sieciowy podczas usuwania raportu AI:", err);
+    if (typeof window.Alert === "function") {
+      window.Alert(
+        "Wystąpił błąd połączenia sieciowego podczas próby usunięcia raportu.",
+        "Błąd sieci",
+      );
+    }
+  }
+};

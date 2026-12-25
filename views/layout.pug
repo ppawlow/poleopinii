@@ -55,9 +55,11 @@ html(lang="pl")
         script(src="/js/mainApi.js")
         script(src="https://kit.fontawesome.com/8861df8022.js" crossorigin="anonymous")
         script(src="/js/feed.js")
-        if user && (user.isEditor || user.isAdmin)
+        if user && user.isEditor
             script(src="/js/editorsApi.js")
-            
+        if user && user.isAdmin
+            script(src="/js/adminApi.js")
+
             
         block head
     body

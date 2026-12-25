@@ -2,7 +2,7 @@
 
 //- 1. Przycisk ręcznego odświeżania Przeglądu Dnia (Admin / Redaktor)
 mixin refreshTopicsBtn(withLabel = false)
-    if user && (user.isAdmin || user.role === 'editor')
+    if user && user.isEditor
         if withLabel
             button.action-btn.btn-ai-primary(
                 type="button"
@@ -23,7 +23,7 @@ mixin refreshTopicsBtn(withLabel = false)
 
 //- 2. Przycisk usuwania pojedynczego tematu dnia (Admin / Redaktor)
 mixin deleteTopicBtn(topic)
-    if user && (user.isAdmin || user.role === 'editor')
+    if user && user.isEditor
         button.action-btn.btn-danger-soft(
             type="button"
             onclick=`window.executeAdminDeleteTopic('${topic._id}', '${topic.title.replace(/'/g, "\\'")}')`
@@ -44,13 +44,13 @@ mixin generateArticleBtn(topic)
             i.fa-solid.fa-robot(style="flex-shrink: 0;")
             span(style="white-space: normal; text-align: center;") Opracuj temat z AI
 
-//- 4. Przycisk usuwania raportu faktograficznego AI (Redaktor)
+//- 4. Przycisk usuwania raportu faktograficznego AI (Wyłącznie Administrator)
 mixin deleteFactCheckBtn(reportId, compact = false)
-    if user && user.role === 'editor'
+    if user && user.isAdmin
         if compact
             button.btn-danger-soft(
                 type="button"
-                onclick=`window.executeEditorDeleteFactCheckReport('${reportId}')`
+                onclick=`window.executeAdminDeleteFactCheckReport('${reportId}')`
                 title="Usuń raport faktograficzny AI"
                 style="padding: 3px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600; cursor: pointer; flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px;"
             )
@@ -59,7 +59,7 @@ mixin deleteFactCheckBtn(reportId, compact = false)
         else
             button.btn-danger-soft(
                 type="button"
-                onclick=`window.executeEditorDeleteFactCheckReport('${reportId}')`
+                onclick=`window.executeAdminDeleteFactCheckReport('${reportId}')`
                 title="Usuń raport faktograficzny AI"
                 style="padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px;"
             )
