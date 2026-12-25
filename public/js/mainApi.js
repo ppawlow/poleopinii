@@ -649,7 +649,7 @@ window.executeReaderFactCheckWithConfirm = async function (postId, buttonElement
     return window.showAccountSuspendedAlert("Uruchamianie weryfikacji faktograficznej AI");
   }
   
-  const message = "Czy chcesz uruchomić zaawansowaną weryfikację faktograficzną dla tego wpisu? Algorytm Gemini przeszuka sieć za pomocą Google Search Grounding i opublikuje oficjalny raport w sekcji Polemik pod tym artykułem. Tę akcję można wykonać tylko raz.";
+  const message = "Czy chcesz uruchomić zaawansowaną weryfikację faktograficzną dla tego niepublicznego wpisu? Algorytm Gemini przeszuka sieć za pomocą Google Search Grounding i zapisze raport pod artykułem. Tę akcję można wykonać tylko raz.";
   
   const confirmed = typeof window.Confirm === "function"
     ? await window.Confirm(message, "Uruchomić Fact-Checking AI?")

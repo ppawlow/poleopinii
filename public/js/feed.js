@@ -404,13 +404,179 @@ window.previewEditImage = function (input, postId) {
   }
 };
 
+// =========================================================================
+// MODULARNA OBSŁUGA WYSYŁKI FORMULARZA POSTA (public/js/feed.js)
+// =========================================================================
+
+async function buildPostSubmissionPayload(form, postId, isNewPost) {
+  const formData = new FormData(form);
+  const instance = activeQuillInstances[postId];
+
+  if (instance) {
+    formData.set("content", instance.getSemanticHTML());
+  } else {
+    const hiddenContent = document.getElementById(`edit-hidden-content-${postId}`);
+    if (hiddenContent) formData.set("content", hiddenContent.value);
+  }
+
+  const fileInput = document.getElementById(`editPostImage-${postId}`);
+  const rawFile = fileInput?.files?.item(0) || null;
+  const finalFileToUpload = rawFile
+    ? await getCroppedImageBlob(postId, rawFile)
+    : null;
+
+  if (isNewPost) {
+    formData.delete("editPostImage");
+    if (finalFileToUpload) {
+      formData.set("postImage", finalFileToUpload, finalFileToUpload.name);
+    }
+  } else if (finalFileToUpload) {
+    formData.set("editPostImage", finalFileToUpload, finalFileToUpload.name);
+  }
+
+  const selectNode = form.querySelector('select[name="visibility"]');
+  const currentVis = selectNode ? selectNode.value : "";
+  if (selectNode && selectNode.disabled) {
+    formData.set("visibility", currentVis);
+  }
+
+  return {
+    formData,
+    isPublicVerification: currentVis === "public",
+  };
+}
+
+function toggleSubmissionLoader(isVisible, headingText = "", bodyText = "") {
+  const loadingModal = document.getElementById("custom-loading-modal");
+  if (!loadingModal) return;
+
+  if (!isVisible) {
+    loadingModal.style.display = "none";
+    return;
+  }
+
+  const loaderHeading = document.getElementById("loader-status-heading");
+  const loaderText = document.getElementById("loader-status-text");
+  if (loaderHeading && headingText) loaderHeading.innerText = headingText;
+  if (loaderText && bodyText) loaderText.innerText = bodyText;
+  loadingModal.style.display = "flex";
+}
+
+async function consumePublicPostSseStream(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+
+    for (const line of lines) {
+      if (!line.startsWith("data: ")) continue;
+      const data = JSON.parse(line.replace("data: ", "").trim());
+
+      if (data.status === "error") {
+        toggleSubmissionLoader(false);
+        await window.Alert(data.error, "🛡️ Ochrona AI");
+        return;
+      }
+
+      if (data.status === "stage1_success") {
+        toggleSubmissionLoader(true, "🟢 Etap 1 zakończony", data.message);
+      }
+
+      if (data.status === "success" || data.status === "edit_success") {
+        toggleSubmissionLoader(false);
+        window.resetFormDirtyState("editForm-new");
+        window.closeCreatePostModal();
+        window.location.reload(true);
+        return;
+      }
+    }
+  }
+}
+
+function resetCreatePostModalAfterInsert(form, postId) {
+  const instance = activeQuillInstances[postId];
+  if (instance) instance.setContents([]);
+
+  const titleField = document.getElementById("edit-title-new");
+  if (titleField) {
+    titleField.value = "";
+    titleField.placeholder = "Dodaj tytuł postu";
+  }
+
+  const parentIdField = document.getElementById("edit-parent-id-new");
+  if (parentIdField) parentIdField.value = "";
+
+  const contextSubtitle = document.getElementById("create-post-context-time");
+  if (contextSubtitle) {
+    contextSubtitle.innerText = "Tworzenie nowego wpisu";
+    contextSubtitle.style.color = "#65676b";
+    contextSubtitle.style.fontWeight = "normal";
+  }
+
+  const defaultVis = window.location.pathname === "/editors" ? "editors" : "";
+  const selectNode = form.querySelector('select[name="visibility"]');
+  const warningEl = document.getElementById("public-debate-warning-badge");
+
+  if (selectNode) {
+    selectNode.disabled = false;
+    selectNode.value = defaultVis;
+  }
+  if (warningEl) warningEl.style.display = "none";
+  if (typeof window.applyEditorVisibilityTheme === "function") {
+    window.applyEditorVisibilityTheme(defaultVis);
+  }
+
+  window.cancelSelectedImage("new");
+  window.resetFormDirtyState("editForm-new");
+  form.dataset.submitting = "false";
+  window.closeCreatePostModal();
+}
+
+async function handleStandardPostSubmitSuccess(response, form, postId, isNewPost) {
+  toggleSubmissionLoader(false);
+  window.resetFormDirtyState("editForm-new");
+  form.dataset.submitting = "true";
+
+  const contentType = response.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) {
+    window.closeCreatePostModal();
+    window.location.reload(true);
+    return;
+  }
+
+  const responseData = await response.json();
+  const postsWrapper = document.getElementById("accordion-posts-wrapper");
+
+  if (!isNewPost || !responseData.html || !postsWrapper) {
+    window.closeCreatePostModal();
+    window.location.reload(true);
+    return;
+  }
+
+  const noPostsFallback = postsWrapper.querySelector(".no-posts");
+  if (noPostsFallback) noPostsFallback.remove();
+
+  postsWrapper.insertAdjacentHTML("afterbegin", responseData.html);
+  resetCreatePostModalAfterInsert(form, postId);
+
+  if (typeof window.refreshAccordionListeners === "function") {
+    window.refreshAccordionListeners();
+  }
+}
+
 window.prepareEditSubmit = async function (event, postId) {
   event.preventDefault();
 
   const form = document.getElementById(`editForm-${postId}`);
   if (!form) return;
 
-  // Sprawdzamy, czy modal działa w trybie tworzenia nowego posta czy reedycji istniejącego
   const editingIdField = document.getElementById("edit-post-id-new");
   const realPostId =
     postId === "new" && editingIdField && editingIdField.value
@@ -423,46 +589,15 @@ window.prepareEditSubmit = async function (event, postId) {
     document.querySelector(`button[type="submit"][form="${form.id}"]`);
 
   if (submitBtn && submitBtn.disabled) return;
-
   const originalBtnText = submitBtn ? submitBtn.innerText : "";
 
-  const instance = activeQuillInstances[postId];
-  const formData = new FormData(form);
-
-  if (instance) {
-    formData.set("content", instance.getSemanticHTML());
-  } else {
-    const hiddenContent = document.getElementById(`edit-hidden-content-${postId}`);
-    if (hiddenContent) formData.set("content", hiddenContent.value);
-  }
-
-  const fileInput = document.getElementById(`editPostImage-${postId}`);
-  const rawFile = fileInput?.files?.item(0) || null;  
-  const finalFileToUpload = rawFile ? await getCroppedImageBlob(postId, rawFile) : null;
-
-  if (isNewPost) {
-    formData.delete("editPostImage");
-    if (finalFileToUpload) {
-      formData.set("postImage", finalFileToUpload, finalFileToUpload.name);
-    }
-  } else if (finalFileToUpload) {
-    formData.set("editPostImage", finalFileToUpload, finalFileToUpload.name);
-  }
-  
-  const selectNode = form.querySelector('select[name="visibility"]');
-  const currentVis = selectNode ? selectNode.value : "";
-  const isPublicVerificationTriggered = currentVis === "public";
-
-  if (selectNode && selectNode.disabled) {
-    formData.set("visibility", currentVis);
-  }
-
+  const { formData, isPublicVerification } = await buildPostSubmissionPayload(
+    form,
+    postId,
+    isNewPost,
+  );
   const csrfToken = form.getAttribute("data-csrf");
   const targetUrl = isNewPost ? "/posts" : `/posts/${realPostId}/edit`;
-
-  const loadingModal = document.getElementById("custom-loading-modal");
-  const loaderHeading = document.getElementById("loader-status-heading");
-  const loaderText = document.getElementById("loader-status-text");
 
   if (submitBtn) {
     submitBtn.disabled = true;
@@ -470,12 +605,12 @@ window.prepareEditSubmit = async function (event, postId) {
     submitBtn.style.opacity = "0.7";
   }
 
-  if (loadingModal && isPublicVerificationTriggered) {
-    if (loaderHeading) loaderHeading.innerText = "Trwa weryfikacja artykułu";
-    if (loaderText)
-      loaderText.innerText =
-        "Nasz algorytm sztucznej inteligencji właśnie przeprowadza audyt bezpieczeństwa...";
-    loadingModal.style.display = "flex";
+  if (isPublicVerification) {
+    toggleSubmissionLoader(
+      true,
+      "Trwa weryfikacja artykułu",
+      "Nasz algorytm sztucznej inteligencji właśnie przeprowadza audyt bezpieczeństwa...",
+    );
   }
 
   try {
@@ -485,134 +620,21 @@ window.prepareEditSubmit = async function (event, postId) {
       body: formData,
     });
 
-    // SCENARIUSZ A: STRUMIEŃ SSE (POSTY PUBLICZNE)
-    if (response.ok && isPublicVerificationTriggered) {
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buffer = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop();
-
-        for (const line of lines) {
-          if (line.startsWith("data: ")) {
-            const data = JSON.parse(line.replace("data: ", "").trim());
-
-            if (data.status === "error") {
-              if (loadingModal) loadingModal.style.display = "none";
-              await window.Alert(data.error, "🛡️ Ochrona AI");
-              return;
-            }
-
-            if (data.status === "stage1_success") {
-              if (loaderHeading)
-                loaderHeading.innerHTML = "🟢 Etap 1 zakończony";
-              if (loaderText) loaderText.innerText = data.message;
-            }
-
-            if (data.status === "success" && isNewPost) {
-              if (loadingModal) loadingModal.style.display = "none";
-              window.resetFormDirtyState("editForm-new");
-              window.closeCreatePostModal();
-              window.location.reload(true);
-              return;
-            }
-
-            if (data.status === "edit_success") {
-              if (loadingModal) loadingModal.style.display = "none";
-              window.resetFormDirtyState("editForm-new");
-              window.closeCreatePostModal();
-              window.location.reload(true);
-              return;
-            }
-          }
-        }
-      }
+    if (response.ok && isPublicVerification) {
+      await consumePublicPostSseStream(response);
       return;
     }
 
-    // SCENARIUSZ B: WPISY PRYWATNE / RESTRICTED / EDITORS / USERS
     if (response.ok) {
-      if (loadingModal) loadingModal.style.display = "none";
-
-      // Natychmiast zerujemy flagę niezapisanych zmian, aby żaden reload nie wyzwolił beforeunload
-      window.resetFormDirtyState("editForm-new");
-      form.dataset.submitting = "true";
-
-      const contentType = response.headers.get("content-type");
-      if (contentType && contentType.includes("application/json")) {
-        const responseData = await response.json();
-
-        if (isNewPost && responseData.html) {
-          const postsWrapper = document.getElementById("accordion-posts-wrapper");
-
-          if (postsWrapper) {
-            const noPostsFallback = postsWrapper.querySelector(".no-posts");
-            if (noPostsFallback) noPostsFallback.remove();
-
-            postsWrapper.insertAdjacentHTML("afterbegin", responseData.html);
-
-            if (instance) instance.setContents([]);
-            const titleField = document.getElementById("edit-title-new");
-            if (titleField) {
-              titleField.value = "";
-              titleField.placeholder = "Dodaj tytuł postu";
-            }
-            const parentIdField = document.getElementById("edit-parent-id-new");
-            if (parentIdField) parentIdField.value = "";
-
-            const contextSubtitle = document.getElementById("create-post-context-time");
-            if (contextSubtitle) {
-              contextSubtitle.innerText = "Tworzenie nowego wpisu";
-              contextSubtitle.style.color = "#65676b";
-              contextSubtitle.style.fontWeight = "normal";
-            }
-
-            // Reset selektora widoczności i motywu kolorystycznego okna edytora
-            const defaultVis = window.location.pathname === "/editors" ? "editors" : "";
-            const warningEl = document.getElementById("public-debate-warning-badge");
-            if (selectNode) {
-              selectNode.disabled = false;
-              selectNode.value = defaultVis;
-            }
-            if (warningEl) warningEl.style.display = "none";
-            if (typeof window.applyEditorVisibilityTheme === "function") {
-              window.applyEditorVisibilityTheme(defaultVis);
-            }
-
-            window.cancelSelectedImage("new");
-            window.resetFormDirtyState("editForm-new");
-            form.dataset.submitting = "false";
-            window.closeCreatePostModal();
-
-            if (typeof window.refreshAccordionListeners === "function") {
-              window.refreshAccordionListeners();
-            }
-          } else {
-            window.closeCreatePostModal();
-            window.location.reload(true);
-          }
-        } else {
-          window.closeCreatePostModal();
-          window.location.reload(true);
-        }
-      } else {
-        window.closeCreatePostModal();
-        window.location.reload(true);
-      }
+      await handleStandardPostSubmitSuccess(response, form, postId, isNewPost);
     } else {
-      if (loadingModal) loadingModal.style.display = "none";
+      toggleSubmissionLoader(false);
       form.dataset.submitting = "false";
       const responseText = await response.text();
       await window.Alert(responseText, "Błąd walidacji");
     }
   } catch (err) {
-    if (loadingModal) loadingModal.style.display = "none";
+    toggleSubmissionLoader(false);
     console.error("Błąd potoku operacyjnego:", err);
   } finally {
     if (submitBtn) {
@@ -1277,270 +1299,270 @@ function triggerVisualNotificationAttention() {
   }
 }
 
+// =========================================================================
+// MODULARNA OBSŁUGA WEBSOCKET (public/js/feed.js)
+// =========================================================================
+
+function syncWsCsrfTokens(containerElement) {
+  if (!containerElement) return;
+
+  const myCsrf = document
+    .querySelector('meta[name="csrf-token"]')
+    ?.getAttribute("content");
+
+  if (myCsrf) {
+    containerElement
+      .querySelectorAll('input[name="_csrf"]')
+      .forEach((input) => {
+        input.value = myCsrf;
+      });
+  }
+
+  if (!window.appUser || !window.appUser.id) return;
+
+  const myId = String(window.appUser.id);
+  containerElement.querySelectorAll(".comment-card").forEach((card) => {
+    const editBtn = card.querySelector(".comment-edit-trigger");
+    const delForm = card.querySelector(".comment-delete-form");
+    const cAuthorId =
+      editBtn?.getAttribute("data-author-id") ||
+      delForm?.getAttribute("data-comment-author-id");
+    const pAuthorId = delForm?.getAttribute("data-post-author-id");
+
+    if (editBtn && cAuthorId && cAuthorId !== myId) editBtn.remove();
+    if (delForm && cAuthorId !== myId && pAuthorId !== myId) delForm.remove();
+  });
+}
+
+function updateWsCommentCounters(postId, commentsWrapper) {
+  if (!commentsWrapper) return;
+
+  const freshCount = commentsWrapper.querySelectorAll(".comment-card").length;
+  const countEl = document.getElementById(`comments-text-${postId}`);
+
+  if (countEl && typeof liczebnik === "function") {
+    countEl.innerHTML = liczebnik(freshCount, [
+      "komentarz",
+      "komentarze",
+      "komentarzy",
+    ]);
+  }
+
+  const headingEl = document.getElementById(`discussion-heading-${postId}`);
+  if (headingEl) {
+    headingEl.innerHTML = `Dyskusja (${freshCount})`;
+  }
+}
+
+function handleWsNewPost(data) {
+  if (!data.html) return;
+
+  const path = window.location.pathname;
+  const isAllowedFeed =
+    path === "/" ||
+    path === "/following-feed" ||
+    (path === "/editors" && data.visibility === "editors");
+
+  const postsWrapper = document.getElementById("accordion-posts-wrapper");
+  if (!isAllowedFeed || !postsWrapper) return;
+
+  const noPostsFallback = postsWrapper.querySelector(".no-posts");
+  if (noPostsFallback) noPostsFallback.remove();
+
+  const tempContainer = document.createElement("div");
+  tempContainer.innerHTML = data.html;
+  syncWsCsrfTokens(tempContainer);
+
+  const freshPostCard = tempContainer.firstElementChild;
+  if (!freshPostCard) return;
+
+  freshPostCard.style.opacity = "0";
+  freshPostCard.style.transform = "translateY(-15px)";
+  freshPostCard.style.transition = "all 0.35s ease";
+
+  postsWrapper.insertBefore(freshPostCard, postsWrapper.firstChild);
+
+  requestAnimationFrame(() => {
+    freshPostCard.style.opacity = "1";
+    freshPostCard.style.transform = "translateY(0)";
+  });
+
+  if (typeof window.refreshAccordionListeners === "function") {
+    window.refreshAccordionListeners();
+  }
+}
+
+function handleWsNewComment(data) {
+  if (!data.html || !data.postId) return;
+
+  const postCard = document.getElementById(`post-${data.postId}`);
+  const commentsWrapper = document.getElementById(
+    `comments-wrapper-${data.postId}`,
+  );
+  if (!commentsWrapper || !postCard) return;
+
+  const targetBlock = commentsWrapper.querySelector(".article-comments-block");
+  if (targetBlock) {
+    const activeInput = targetBlock.querySelector(
+      `#comment-input-field-${data.postId}`,
+    );
+    const isUserTyping = activeInput === document.activeElement;
+    const currentTypingValue = activeInput ? activeInput.value : "";
+
+    targetBlock.innerHTML = data.html;
+    syncWsCsrfTokens(targetBlock);
+
+    if (isUserTyping) {
+      const freshInput = targetBlock.querySelector(
+        `#comment-input-field-${data.postId}`,
+      );
+      if (freshInput) {
+        freshInput.value = currentTypingValue;
+        freshInput.focus();
+      }
+    }
+  }
+
+  updateWsCommentCounters(data.postId, commentsWrapper);
+
+  if (typeof window.refreshAccordionListeners === "function") {
+    window.refreshAccordionListeners();
+  }
+}
+
+function handleWsDeleteComment(data) {
+  if (!data.postId || !data.commentId) return;
+
+  const commentCard = document.getElementById(`comment-${data.commentId}`);
+  const commentsWrapper = document.getElementById(
+    `comments-wrapper-${data.postId}`,
+  );
+  if (!commentCard) return;
+
+  commentCard.style.transition = "opacity 0.2s ease, transform 0.2s ease";
+  commentCard.style.opacity = "0";
+  commentCard.style.transform = "scale(0.98)";
+
+  setTimeout(() => {
+    commentCard.remove();
+    if (!commentsWrapper) return;
+
+    updateWsCommentCounters(data.postId, commentsWrapper);
+
+    const remainingCount =
+      commentsWrapper.querySelectorAll(".comment-card").length;
+    const listContainer = document.getElementById(
+      `comments-list-${data.postId}`,
+    );
+
+    if (
+      remainingCount === 0 &&
+      listContainer &&
+      !document.getElementById(`no-comments-notice-${data.postId}`)
+    ) {
+      listContainer.insertAdjacentHTML(
+        "afterbegin",
+        `<div class="no-comments-placeholder" id="no-comments-notice-${data.postId}" style="font-size: 13px; color: #65676b; font-style: italic; padding: 8px 12px; margin-bottom: 12px;">💬 Brak komentarzy. Rozpocznij dyskusję jako pierwszy!</div>`,
+      );
+    }
+  }, 200);
+}
+
+function handleWsEditComment(data) {
+  if (!data.commentId || typeof data.content !== "string") return;
+
+  const commentTextEl = document.getElementById(
+    `comment-text-${data.commentId}`,
+  );
+  if (!commentTextEl || commentTextEl.textContent === data.content) return;
+
+  commentTextEl.textContent = data.content;
+
+  const commentBubble = document.getElementById(
+    `comment-content-container-${data.commentId}`,
+  );
+  if (commentBubble) {
+    commentBubble.style.transition = "background-color 0.4s ease";
+    const originalBg = commentBubble.style.backgroundColor;
+    commentBubble.style.backgroundColor = "#e7f3ff";
+    setTimeout(() => {
+      commentBubble.style.backgroundColor = originalBg;
+    }, 1200);
+  }
+}
+
+function handleWsFactCheckCompleted(data) {
+  if (!data.postId) return;
+
+  const pendingBtn = document.getElementById(`factcheck-btn-${data.postId}`);
+  if (pendingBtn) pendingBtn.remove();
+
+  if (window.location.pathname === `/posts/${data.postId}`) {
+    const anchor = data.reportPostId
+      ? `#factcheck-report-item-${data.reportPostId}`
+      : "";
+    window.location.href = `/posts/${data.postId}${anchor}`;
+    window.location.reload();
+  }
+}
+
+function refreshEventsFeedView() {
+  if (window.location.pathname !== "/events") return;
+
+  fetch("/events/api")
+    .then((res) => res.json())
+    .then((resData) => {
+      const eventsWrapper = document.getElementById("events-list-wrapper");
+      if (
+        resData.success &&
+        eventsWrapper &&
+        Array.isArray(resData.events)
+      ) {
+        eventsWrapper.innerHTML = resData.events
+          .map((ev) => ev.html)
+          .join("");
+      }
+    })
+    .catch(() => {});
+}
+
+function handleWsNewNotification(data) {
+  playNotificationSound();
+  triggerVisualNotificationAttention();
+
+  const isFactCheckEvent =
+    data.notificationType === "factcheck_ready" ||
+    data.notificationType === "factcheck_warning";
+
+  if (isFactCheckEvent) {
+    handleWsFactCheckCompleted(data);
+  }
+
+  refreshEventsFeedView();
+}
+
 function initGlobalWebSocket() {
-  // Łączymy się tylko dla zalogowanych użytkowników
   if (!window.appUser) return;
 
   const protocol = window.location.protocol === "https:" ? "wss://" : "ws://";
   const currentPath = encodeURIComponent(window.location.pathname);
-  const wsUrl = `${protocol}${window.location.host}/?path=${currentPath}`;
-  const socket = new WebSocket(wsUrl);
+  const socket = new WebSocket(
+    `${protocol}${window.location.host}/?path=${currentPath}`,
+  );
 
-  // Pomocnik aktualizujący token CSRF wewnątrz kodu HTML otrzymanego z serwera
-  function syncCsrfTokens(containerElement) {
-    const myCsrf = document
-      .querySelector('meta[name="csrf-token"]')
-      ?.getAttribute("content");
-    if (!containerElement) return;
-
-    if (myCsrf) {
-      containerElement
-        .querySelectorAll('input[name="_csrf"]')
-        .forEach((input) => {
-          input.value = myCsrf;
-        });
-    }
-
-    // Dopasowanie przycisków Edytuj / Usuń do tożsamości odbiorcy WebSocket
-    if (window.appUser && window.appUser.id) {
-      const myId = String(window.appUser.id);
-      containerElement.querySelectorAll(".comment-card").forEach((card) => {
-        const editBtn = card.querySelector(".comment-edit-trigger");
-        const delForm = card.querySelector(".comment-delete-form");
-        const cAuthorId =
-          editBtn?.getAttribute("data-author-id") ||
-          delForm?.getAttribute("data-comment-author-id");
-        const pAuthorId = delForm?.getAttribute("data-post-author-id");
-
-        if (editBtn && cAuthorId && cAuthorId !== myId) {
-          editBtn.remove();
-        }
-        if (delForm && cAuthorId !== myId && pAuthorId !== myId) {
-          delForm.remove();
-        }
-      });
-    }
-  }
+  const messageHandlers = {
+    NEW_POST: handleWsNewPost,
+    NEW_COMMENT: handleWsNewComment,
+    DELETE_COMMENT: handleWsDeleteComment,
+    EDIT_COMMENT: handleWsEditComment,
+    NEW_NOTIFICATION: handleWsNewNotification,
+  };
 
   socket.onmessage = function (event) {
     try {
       const data = JSON.parse(event.data);
-
-      // ===========================================================
-      // 1. NOWY POST NA ŻYWO (Strona główna, Obserwowani, Redakcja)
-      // ===========================================================
-      if (data.type === "NEW_POST" && data.html) {
-        const path = window.location.pathname;
-        const isAllowedFeed =
-          path === "/" ||
-          path === "/following-feed" ||
-          (path === "/editors" && data.visibility === "editors");
-
-        const postsWrapper = document.getElementById("accordion-posts-wrapper");
-        if (isAllowedFeed && postsWrapper) {
-          const noPostsFallback = postsWrapper.querySelector(".no-posts");
-          if (noPostsFallback) noPostsFallback.remove();
-
-          const tempContainer = document.createElement("div");
-          tempContainer.innerHTML = data.html;
-          syncCsrfTokens(tempContainer); // Krytyczne dla formularzy polubień i komentarzy
-
-          const freshPostCard = tempContainer.firstElementChild;
-          if (freshPostCard) {
-            freshPostCard.style.opacity = "0";
-            freshPostCard.style.transform = "translateY(-15px)";
-            freshPostCard.style.transition = "all 0.35s ease";
-
-            postsWrapper.insertBefore(freshPostCard, postsWrapper.firstChild);
-
-            requestAnimationFrame(() => {
-              freshPostCard.style.opacity = "1";
-              freshPostCard.style.transform = "translateY(0)";
-            });
-
-            if (typeof window.refreshAccordionListeners === "function") {
-              window.refreshAccordionListeners();
-            }
-          }
-        }
-      }
-
-      // ===========================================================
-      // 2a. NOWY KOMENTARZ NA ŻYWO (W dowolnym widoku z tym postem)
-      // ===========================================================
-      if (data.type === "NEW_COMMENT" && data.html && data.postId) {
-        const postCard = document.getElementById(`post-${data.postId}`);
-        const commentsWrapper = document.getElementById(
-          `comments-wrapper-${data.postId}`,
-        );
-
-        if (commentsWrapper && postCard) {
-          const targetBlock = commentsWrapper.querySelector(
-            ".article-comments-block",
-          );
-
-          if (targetBlock) {
-            const activeInput = targetBlock.querySelector(
-              `#comment-input-field-${data.postId}`,
-            );
-            const isUserTyping = activeInput === document.activeElement;
-            const currentTypingValue = activeInput ? activeInput.value : "";
-
-            targetBlock.innerHTML = data.html;
-            syncCsrfTokens(targetBlock); // Podmiana tokenu CSRF w nowych formularzach
-
-            if (isUserTyping) {
-              const freshInput = targetBlock.querySelector(
-                `#comment-input-field-${data.postId}`,
-              );
-              if (freshInput) {
-                freshInput.value = currentTypingValue;
-                freshInput.focus();
-              }
-            }
-          }
-
-          const freshCommentsCount =
-            commentsWrapper.querySelectorAll(".comment-card").length;
-
-          const commentsCountEl = document.getElementById(
-            `comments-text-${data.postId}`,
-          );
-          if (commentsCountEl && typeof liczebnik === "function") {
-            commentsCountEl.innerHTML = liczebnik(freshCommentsCount, [
-              "komentarz",
-              "komentarze",
-              "komentarzy",
-            ]);
-          }
-
-          const discussionHeadingEl = document.getElementById(
-            `discussion-heading-${data.postId}`,
-          );
-          if (discussionHeadingEl) {
-            discussionHeadingEl.innerHTML = `Dyskusja (${freshCommentsCount})`;
-          }
-
-          if (typeof window.refreshAccordionListeners === "function") {
-            window.refreshAccordionListeners();
-          }
-        }
-      }
-      
-      // ===========================================================
-      // 2b. USUNIĘCIE KOMENTARZA NA ŻYWO (U innych czytających wątek)
-      // ===========================================================
-      if (data.type === "DELETE_COMMENT" && data.postId && data.commentId) {
-        const commentCard = document.getElementById(`comment-${data.commentId}`);
-        const commentsWrapper = document.getElementById(
-          `comments-wrapper-${data.postId}`,
-        );
-
-        if (commentCard) {
-          commentCard.style.transition = "opacity 0.2s ease, transform 0.2s ease";
-          commentCard.style.opacity = "0";
-          commentCard.style.transform = "scale(0.98)";
-
-          setTimeout(() => {
-            commentCard.remove();
-
-            if (commentsWrapper) {
-              const freshCommentsCount =
-                commentsWrapper.querySelectorAll(".comment-card").length;
-
-              const commentsCountEl = document.getElementById(
-                `comments-text-${data.postId}`,
-              );
-              if (commentsCountEl && typeof liczebnik === "function") {
-                commentsCountEl.innerHTML = liczebnik(freshCommentsCount, [
-                  "komentarz",
-                  "komentarze",
-                  "komentarzy",
-                ]);
-              }
-
-              const discussionHeadingEl = document.getElementById(
-                `discussion-heading-${data.postId}`,
-              );
-              if (discussionHeadingEl) {
-                discussionHeadingEl.innerHTML = `Dyskusja (${freshCommentsCount})`;
-              }
-
-              const commentsListContainer = document.getElementById(
-                `comments-list-${data.postId}`,
-              );
-              if (
-                freshCommentsCount === 0 &&
-                commentsListContainer &&
-                !document.getElementById(`no-comments-notice-${data.postId}`)
-              ) {
-                commentsListContainer.insertAdjacentHTML(
-                  "afterbegin",
-                  `<div class="no-comments-placeholder" id="no-comments-notice-${data.postId}" style="font-size: 13px; color: #65676b; font-style: italic; padding: 8px 12px; margin-bottom: 12px;">💬 Brak komentarzy. Rozpocznij dyskusję jako pierwszy!</div>`,
-                );
-              }
-            }
-          }, 200);
-        }
-      }
-      
-      // ===========================================================
-      // 2c. EDYCJA KOMENTARZA NA ŻYWO (U innych czytających wątek)
-      // ===========================================================
-      if (data.type === "EDIT_COMMENT" && data.commentId && typeof data.content === "string") {
-        const commentTextEl = document.getElementById(`comment-text-${data.commentId}`);
-        if (commentTextEl && commentTextEl.textContent !== data.content) {
-          commentTextEl.textContent = data.content;
-
-          const commentBubble = document.getElementById(
-            `comment-content-container-${data.commentId}`,
-          );
-          if (commentBubble) {
-            commentBubble.style.transition = "background-color 0.4s ease";
-            const originalBg = commentBubble.style.backgroundColor;
-            commentBubble.style.backgroundColor = "#e7f3ff";
-            setTimeout(() => {
-              commentBubble.style.backgroundColor = originalBg;
-            }, 1200);
-          }
-        }
-      }
-
-      // ===========================================================
-      // 3. POWIADOMIENIE W CZASIE RZECZYWISTYM (Dźwięk + Animacja + /events)
-      // ===========================================================
-      if (data.type === "NEW_NOTIFICATION") {
-        playNotificationSound();
-        triggerVisualNotificationAttention();
-
-        if (data.notificationType === "factcheck_ready" && data.postId) {
-          const pendingBtn = document.getElementById(`factcheck-btn-${data.postId}`);
-          if (pendingBtn) pendingBtn.remove();
-
-          // Jeśli użytkownik przegląda właśnie ten konkretny artykuł, przeładowujemy z kotwicą do gotowego raportu
-          if (window.location.pathname === `/posts/${data.postId}`) {
-            const anchor = data.reportPostId ? `#factcheck-report-item-${data.reportPostId}` : "";
-            window.location.href = `/posts/${data.postId}${anchor}`;
-            window.location.reload();
-            return;
-          }
-        }
-
-        if (window.location.pathname === "/events") {          fetch("/events/api")
-            .then((res) => res.json())
-            .then((resData) => {
-              const eventsWrapper = document.getElementById(
-                "events-list-wrapper",
-              );
-              if (resData.success && eventsWrapper && Array.isArray(resData.events)) {
-                eventsWrapper.innerHTML = resData.events
-                  .map((ev) => ev.html)
-                  .join("");
-              }
-            })
-            .catch(() => {});
-        }
-      }
+      const handler = messageHandlers[data.type];
+      if (handler) handler(data);
     } catch (err) {
       console.error("[WebSocket] Błąd przetwarzania pakietu danych:", err);
     }

@@ -413,6 +413,13 @@ async function runTests() {
             `/posts/${dummyPostId}/factcheck-reader`,
             {},
           );
+          if (i === 1) {
+            assert(
+              resAi.status === 403,
+              "RBAC Fact-Check: Zwykły użytkownik dostaje 403 przy próbie ręcznej weryfikacji",
+              `Otrzymano: ${resAi.status}`,
+            );
+          }
           if (resAi.status === 429) {
             got429 = true;
             break;
@@ -422,6 +429,7 @@ async function runTests() {
           got429,
           "Rate Limiter AI: 11. żądanie w ciągu godziny zwraca 429 Too Many Requests",
         );
+
         // 5. Test RBAC (zwykły użytkownik próbuje wejść na /editors i /admin)
         const editorRes = await clientB.get("/editors");
         assert(

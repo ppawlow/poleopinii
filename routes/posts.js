@@ -214,15 +214,11 @@ async function postCreate(req, res) {
 
   try {
     const dbUser = req.dbUser;
-    let isSelfContinuation = false;
-    let parentPostTitle = "Wpis bez tytułu";
-    let parentPostAuthorId = null;
     if (dbUser.isSuspended) {
       visibility = "private";
       parentPostId = null;
     }
 
-    // 1. Walidacja uprawnień tworzenia na wybranym poziomie widoczności (np. public, editors, users)
     if (!hasPermission(dbUser, visibility, "CREATE")) {
       return sendAccessDenied(
         req,
@@ -231,65 +227,25 @@ async function postCreate(req, res) {
       );
     }
 
-    // 2. Obsługa powiązań z istniejącym wpisem (polemika / kontynuacja wątku)
-    if (parentPostId && ObjectId.isValid(parentPostId)) {
-      const originalPost = await Post.findById(parentPostId);
-
-      if (!originalPost) {
-        return sendAccessDenied(req, res);
-      }
-
-      if (originalPost.isAbuseReport) {
-        return res
-          .status(400)
-          .send(
-            "Operacja niedozwolona: Nie można tworzyć artykułów polemicznych w odpowiedzi na zgłoszenie nadużycia.",
-          );
-      }
-
-      parentPostTitle = originalPost.title || "Wpis bez tytułu";
-      parentPostAuthorId = originalPost.authorId;
-      isSelfContinuation = String(originalPost.authorId) === String(dbUser._id);
-
-      // Blokada zewnętrznych polemik pod ogłoszeniami systemowymi (users)
-      if (originalPost.visibility === "users" && !isSelfContinuation) {
-        return res
-          .status(403)
-          .send(
-            "Operacja niedozwolona: Nie można tworzyć polemik w odpowiedzi na komunikaty i ogłoszenia systemowe.",
-          );
-      }
-
-      const originalAuthor = await User.findById(originalPost.authorId);
-      
-      if (hasPermission(dbUser, "user", "canReplyWithPost", originalAuthor)) {
-        if (!dbUser.isPublicAllowed && visibility === "public") {
-          visibility = "restricted";
-        }
-      } else {
-        return res
-          .status(403)
-          .send(
-            "Publikacja zablokowana: Aktywna relacja blokowania uniemożliwia odpowiedź lub brak uprawnień dyskusyjnych.",
-          );
-      }
+    const parentMeta = await resolveParentPostContext(
+      dbUser,
+      parentPostId,
+      visibility,
+    );
+    if (parentMeta.useAccessDenied) return sendAccessDenied(req, res);
+    if (parentMeta.errorStatus) {
+      return res.status(parentMeta.errorStatus).send(parentMeta.errorMessage);
     }
+    visibility = parentMeta.effectiveVisibility;
 
-    // ==================================================
-    // OBSŁUGA STRUMIENIOWANIA SSE DLA POSTÓW PUBLICZNYCH
-    // ==================================================
     if (visibility === "public") {
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache");
-      res.setHeader("Connection", "keep-alive");
-      res.flushHeaders();
+      initSseStream(res);
 
-      const bypassAI = hasPermission(dbUser, "public", "BYPASS_AI");
-
-      if (bypassAI) {
-        res.write(
-          `data: ${JSON.stringify({ status: "stage1_success", message: "✨ Zweryfikowany Redaktor: Pominięto automatyczny audyt AI." })}\n\n`,
-        );
+      if (hasPermission(dbUser, "public", "BYPASS_AI")) {
+        sendSseEvent(res, {
+          status: "stage1_success",
+          message: "✨ Zweryfikowany Redaktor: Pominięto automatyczny audyt AI.",
+        });
       } else {
         const aiValidation = await validatePublicContent(
           req,
@@ -297,181 +253,59 @@ async function postCreate(req, res) {
           cleanContent,
           res,
         );
-
         if (!aiValidation.approved) {
-          res.write(
-            `data: ${JSON.stringify({ status: "error", error: aiValidation.reason, report: aiValidation.factCheckReport })}\n\n`,
-          );
+          sendSseEvent(res, {
+            status: "error",
+            error: aiValidation.reason,
+            report: aiValidation.factCheckReport,
+          });
           return res.end();
         }
       }
     }
 
-    let finalImageName = null;
-    if (req.file) {
-      const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-      const ext = path.extname(req.file.originalname).toLowerCase();
-      finalImageName = "postImage-" + uniqueSuffix + ext;
-      const targetPath = path.join(
-        __dirname,
-        "../public/uploads",
-        finalImageName,
-      );
-      await fsPromises.writeFile(targetPath, req.file.buffer);
-    }
-
-    const decodedTitle = title
-      .replace(/&quot;/g, '"')
-      .replace(/&amp;/g, "&")
-      .replace(/&#x27;/g, "'")
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&nbsp;/g, " ");
-
+    const imageUrl = await saveUploadedPostImage(req.file, "postImage");
     const isReport = req.body.isAbuseReport === "true";
-    const isReplyOrReport = Boolean(parentPostId && ObjectId.isValid(parentPostId));
-
-    // Dla kontynuacji własnego wątku zachowujemy wybraną widoczność (np. private, restricted, public, editors, users),
-    // natomiast zewnętrzna polemika lub zgłoszenie nadużycia otrzymuje status publiczny.
-    const finalVisibility = isReplyOrReport
-      ? isSelfContinuation
+    const finalVisibility = parentMeta.isReplyOrReport
+      ? parentMeta.isSelfContinuation
         ? visibility
         : "public"
       : visibility;
 
-    const newPost = new Post({
-      title: decodedTitle,
+    const savedPost = await new Post({
+      title: decodeHtmlTitle(title),
       author: dbUser.displayName,
       authorEmail: dbUser.email,
       authorId: dbUser._id,
       authorAvatar: dbUser.avatarUrl,
       content: cleanContent,
       visibility: finalVisibility,
-      imageUrl: finalImageName ? "/uploads/" + finalImageName : null,
-      parentPostId: isReplyOrReport ? parentPostId : null,
+      imageUrl,
+      parentPostId: parentMeta.isReplyOrReport ? parentPostId : null,
       hasAiReport: false,
       isAbuseReport: isReport,
       abuseCategory: isReport ? req.body.abuseCategory || "general" : "general",
-    });
+    }).save();
 
-    const savedPost = await newPost.save();
     await createLog(req, `Utworzono post (${finalVisibility}): ${title}`);
-
-    // Wypychamy do mediów społecznościowych WYŁĄCZNIE posty publiczne (ogłoszenia 'users' są pomijane)
-    if (savedPost.visibility === "public" && !savedPost.isAbuseReport) {
-      publishToAllSocials(savedPost, req);
-    }
-
-    if (savedPost.visibility === "editors") {
-      mailer.sendNewEditorPostNotification(dbUser, savedPost, req);
-    }
-    if (savedPost.visibility === "users") {
-      await createNotification({
-        senderId: dbUser._id,
-        recipientId: null,
-        type: "announcement",
-        postId: savedPost._id,
-      });
-
-      req.ws?.broadcastAnnouncement({
-        senderName: dbUser.displayName,
-        postId: savedPost._id.toString(),
-        postTitle: savedPost.title || "Nowy komunikat",
-      });      
-    }
-
-    if (savedPost.parentPostId && !isSelfContinuation) {
-      const originalPost = await Post.findById(savedPost.parentPostId);
-
-      if (
-        originalPost &&
-        String(originalPost.authorId) !== String(dbUser._id)
-      ) {
-        if (savedPost.isAbuseReport) {
-          await mailer.sendAbuseReportEmail(originalPost, savedPost, req);
-          await createLog(
-            req,
-            `[SYSTEM MAIL] Zarejestrowano i przekazano zgłoszenie nadużycia.`,
-          );
-        } else {
-          const targetAuthorDoc = await User.findById(originalPost.authorId);
-          if (targetAuthorDoc && targetAuthorDoc.email) {
-            originalPost.authorEmail = targetAuthorDoc.email;
-            await mailer.sendReplyNotificationEmail(
-              dbUser,
-              req,
-              originalPost,
-              savedPost,
-            );
-            await createNotification({
-              senderId: dbUser._id,
-              recipientId: originalPost.authorId,
-              type: "reply_post",
-              postId: savedPost._id,
-            });
-
-            req.ws?.sendNotification(originalPost.authorId, {
-              notificationType: "reply_post",
-              senderName: dbUser.displayName,
-              postId: savedPost._id.toString(),
-              postTitle: savedPost.title || "Nowa polemika",
-            });
-          }
-        }
-      }
-    }
-
-    const renderPost = {
-      _id: savedPost._id,
-      title: savedPost.title,
-      content: savedPost.content,
-      visibility: savedPost.visibility,
-      imageUrl: savedPost.imageUrl,
-      createdAt: savedPost.createdAt,
-      parentPostId: savedPost.parentPostId,
-      parentPostTitle: parentPostTitle,
-      parentPostAuthorId: parentPostAuthorId,
-      likesCount: 0,
-      viewsCount: 0,
-      isLikedByMe: false,
-      comments: [],
-      author: dbUser.displayName,
-      authorId: dbUser._id,
-      authorDetails: {
-        _id: dbUser._id,
-        name: dbUser.displayName,
-        avatarUrl: dbUser.avatarUrl || "/uploads/default-avatar.png",
-        role: dbUser.role,
-        hasFullAccess: dbUser.hasFullAccess,
-      },
-    };
-
-    const { getProfileUrl, urlAliases, feedView } = res.locals;
-    const isUserAdmin =
-      typeof isAdminId === "function" ? isAdminId(dbUser._id) : false;
-
-    const cardTemplate =
-      feedView === "portal" ? "post-portal-card" : "post-card";
+    await dispatchPostCreationSideEffects(
+      savedPost,
+      dbUser,
+      req,
+      parentMeta.isSelfContinuation,
+    );
 
     try {
-      const htmlSnippet = renderPartial(cardTemplate, {
-        post: renderPost,
-        csrfToken: req.csrfToken(),
-        user: res.locals.user,
-        userBlocks: (dbUser.blocks || []).map((id) => id.toString()),
-        hasPermission,
-        generatePostExcerpt,
-        isAdmin: isUserAdmin,
-        DEFAULT_ASSETS,
-        getProfileUrl,
-        urlAliases,
-        SERVICE_NAME,
-      });
+      const htmlSnippet = renderCreatedPostCardHtml(
+        savedPost,
+        dbUser,
+        parentMeta,
+        req,
+        res,
+      );
 
-      // GLOBALNA TRANSMISJA WEBSOCKET DLA POSTÓW NIEPRYWATNYCH (w tym ogłoszeń 'users')
-      const authorBlocksStr = (dbUser.blocks || []).map((id) => id.toString());
-      
       if (savedPost.visibility !== "private" && !savedPost.isAbuseReport) {
+        const authorBlocksStr = (dbUser.blocks || []).map((id) => id.toString());
         req.ws?.broadcastPost({
           html: htmlSnippet,
           post: savedPost,
@@ -480,22 +314,17 @@ async function postCreate(req, res) {
       }
 
       if (visibility === "public") {
-        res.write(
-          `data: ${JSON.stringify({ status: "success", html: htmlSnippet })}\n\n`,
-        );
+        sendSseEvent(res, { status: "success", html: htmlSnippet });
         return res.end();
       }
-
       return res.json({ success: true, html: htmlSnippet });
     } catch (renderErr) {
-      console.error(
-        "[PUG RENDER ERROR] Błąd kompilacji karty posta w postCreate:",
-        renderErr,
-      );
+      console.error("[PUG RENDER ERROR] Błąd kompilacji karty posta w postCreate:", renderErr);
       if (visibility === "public") {
-        res.write(
-          `data: ${JSON.stringify({ status: "error", error: "Błąd kompilacji szablonu interfejsu." })}\n\n`,
-        );
+        sendSseEvent(res, {
+          status: "error",
+          error: "Błąd kompilacji szablonu interfejsu.",
+        });
         return res.end();
       }
       return res.status(500).send("Błąd renderowania komponentu interfejsu.");
@@ -503,9 +332,7 @@ async function postCreate(req, res) {
   } catch (err) {
     console.error("Błąd tworzenia posta:", err);
     if (visibility === "public") {
-      res.write(
-        `data: ${JSON.stringify({ status: "error", error: "Wewnętrzny błąd serwera." })}\n\n`,
-      );
+      sendSseEvent(res, { status: "error", error: "Wewnętrzny błąd serwera." });
       return res.end();
     }
     return res.status(500).send("Błąd tworzenia posta");
@@ -515,6 +342,7 @@ async function postCreate(req, res) {
 async function postEdit(req, res) {
   const { title, content, visibility } = req.body;
   let post = null;
+
   try {
     const dbUser = req.dbUser;
     post = await Post.findById(req.params.id);
@@ -525,20 +353,21 @@ async function postEdit(req, res) {
     if (dbUser.isSuspended && visibility && visibility !== "private") {
       return res
         .status(403)
-        .send("Twoje konto jest tymczasowo zawieszone. Nowe oraz edytowane wpisy mogą mieć wyłącznie status prywatny.");
+        .send(
+          "Twoje konto jest tymczasowo zawieszone. Nowe oraz edytowane wpisy mogą mieć wyłącznie status prywatny.",
+        );
     }
-
-    // =========================================================================
-    // KRYTYCZNA BLOKADA POUFNOŚCI: Zakaz wyprowadzania postów ze strefy editors
-    // =========================================================================
-    // if (post.visibility === "editors" && visibility && visibility !== "editors") {
-    if (["users", "editors"].includes(post.visibility) && visibility && visibility !== post.visibility) {
+    if (
+      ["users", "editors"].includes(post.visibility) &&
+      visibility &&
+      visibility !== post.visibility
+    ) {
       return res
         .status(400)
-        .send("Naruszenie poufności: Wewnętrzne artykuły redakcyjne nie mogą zostać upublicznione ani zmienione na inny format.");
+        .send(
+          "Naruszenie poufności: Wewnętrzne artykuły redakcyjne nie mogą zostać upublicznione ani zmienione na inny format.",
+        );
     }
-    // =========================================================================
-
     if (post.visibility === "public" && visibility !== "public") {
       return res
         .status(400)
@@ -551,7 +380,6 @@ async function postEdit(req, res) {
         .status(400)
         .send("Edycja odrzucona: Niedozwolona lub pusta treść.");
     }
-
     if (post.isModeratorLocked && visibility === "public") {
       return res
         .status(403)
@@ -559,53 +387,17 @@ async function postEdit(req, res) {
           "Operacja zablokowana: Ten wpis został oznaczony przez moderatora jako nadużycie i nie może zostać ponownie upubliczniony.",
         );
     }
-    
-    // Flaga pomocnicza, która poinformuje nas czy uruchomiliśmy strumień Server-Sent Events (SSE)
+
     const isChangingToPublic =
       visibility === "public" && post.visibility !== "public";
 
-    // ===========================================================
-    // OBSŁUGA STRUMIENIOWANIA SSE DLA ZMIANY STATUSU NA PUBLICZNY
-    // ===========================================================
-// routes/posts.js (zastąp blok SSE wewnątrz funkcji postEdit)
     if (isChangingToPublic && !dbUser.isEditor) {
       const targetTitle = title ? title.trim() : post.title;
+      initSseStream(res);
 
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache");
-      res.setHeader("Connection", "keep-alive");
-      res.flushHeaders();
-
-      // Jeśli autor nie wgrywa nowego pliku (brak req.file), ale szkic ma już grafikę na dysku,
-      // wczytujemy ją z bezpiecznego katalogu uploads do kontroli przez AI.
-      let existingImageAsset = null;
-      if (!req.file && post.imageUrl) {
-        const resolvedImgPath = path.resolve(__dirname, "../public", post.imageUrl);
-        const allowedUploadDir = path.resolve(__dirname, "../public/uploads");
-        if (resolvedImgPath.startsWith(allowedUploadDir)) {
-          try {
-            const imgBuffer = await fsPromises.readFile(resolvedImgPath);
-            const ext = path.extname(resolvedImgPath).toLowerCase();
-            const mimeByExt = {
-              ".jpg": "image/jpeg",
-              ".jpeg": "image/jpeg",
-              ".png": "image/png",
-              ".gif": "image/gif",
-              ".webp": "image/webp",
-            };
-            if (mimeByExt[ext]) {
-              existingImageAsset = {
-                buffer: imgBuffer,
-                mimetype: mimeByExt[ext],
-              };
-            }
-          } catch (readErr) {
-            if (readErr.code !== "ENOENT") {
-              console.error("Błąd odczytu istniejącej grafiki do audytu AI:", readErr);
-            }
-          }
-        }
-      }
+      const existingImageAsset = !req.file
+        ? await loadExistingImageAsset(post.imageUrl)
+        : null;
 
       const aiValidation = await validatePublicContent(
         req,
@@ -616,82 +408,60 @@ async function postEdit(req, res) {
       );
 
       if (!aiValidation.approved) {
-        res.write(
-          `data: ${JSON.stringify({ status: "error", error: aiValidation.reason, report: aiValidation.factCheckReport })}\n\n`,
-        );
+        sendSseEvent(res, {
+          status: "error",
+          error: aiValidation.reason,
+          report: aiValidation.factCheckReport,
+        });
         return res.end();
       }
     }
 
-    // Przetwarzanie nowej grafiki (jeśli została przesłana podczas poprawiania posta)
     if (req.file) {
-      if (post.imageUrl) {
-        const oldImagePath = path.join(__dirname, "../public", post.imageUrl);
-        const resolvedOldPath = path.resolve(oldImagePath);
-        const allowedUploadDir = path.resolve(__dirname, "../public/uploads");
-        if (resolvedOldPath.startsWith(allowedUploadDir)) {
-          try {
-            await fsPromises.unlink(resolvedOldPath);
-          } catch (e) {
-            if (e.code !== "ENOENT")
-              console.error("Błąd usuwania starego pliku posta:", e);
-          }
-        }
-      }
-      const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-      const ext = path.extname(req.file.originalname).toLowerCase();
-      const finalImageName = "editPostImage-" + uniqueSuffix + ext;
-      const targetPath = path.join(
-        __dirname,
-        "../public/uploads",
-        finalImageName,
-      );
-      await fsPromises.writeFile(targetPath, req.file.buffer);
-      post.imageUrl = "/uploads/" + finalImageName;
+      await deleteOldPostImage(post.imageUrl);
+      post.imageUrl = await saveUploadedPostImage(req.file, "editPostImage");
     }
 
-    // Zapis zmian wprowadzonych przez autora
     post.author = dbUser.displayName;
     post.authorAvatar = dbUser.avatarUrl;
     post.authorEmail = dbUser.email;
 
-    // POPRAWKA: Zmianę widoczności przypisujemy tylko wtedy, gdy stary post nie był postem redakcyjnym
-    if (!["users", "editors"].includes(post.visibility) && visibility && POST_VISIBILITY.includes(visibility)) {
+    if (
+      !["users", "editors"].includes(post.visibility) &&
+      visibility &&
+      POST_VISIBILITY.includes(visibility)
+    ) {
       post.visibility = visibility;
     }
 
     if (title && title.trim().length > 0) {
-      post.title = title
-        .replace(/&quot;/g, '"')
-        .replace(/&amp;/g, "&")
-        .replace(/&#x27;/g, "'")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&nbsp;/g, " ");
+      post.title = decodeHtmlTitle(title);
     }
 
     post.content = cleanContent;
-
     await post.save();
 
     if (isChangingToPublic && !post.isAbuseReport) {
-      publishToAllSocials(post, req);
+      scheduleFactCheckInBackground(post, req, null).catch((err) =>
+        console.error("[postEdit] Błąd uruchomienia fact-checkingu w tle:", err),
+      );
     }
-    // Jeśli strumień był otwarty, zamykamy go dedykowaną wiadomością SSE i kończymy połączenie
+
     if (isChangingToPublic) {
-      res.write(`data: ${JSON.stringify({ status: "edit_success" })}\n\n`);
+      sendSseEvent(res, { status: "edit_success" });
       return res.end();
     }
 
-    // Klasyczna odpowiedź HTTP dla postów prywatnych / restricted / editors
     return res.sendStatus(200);
   } catch (err) {
     console.error("Błąd edycji posta:", err);
-    if (req.body?.visibility === "public" && post && post.visibility !== "public") {
+    if (
+      req.body?.visibility === "public" &&
+      post &&
+      post.visibility !== "public"
+    ) {
       try {
-        res.write(
-          `data: ${JSON.stringify({ status: "error", error: "Wewnętrzny błąd serwera." })}\n\n`,
-        );
+        sendSseEvent(res, { status: "error", error: "Wewnętrzny błąd serwera." });
         return res.end();
       } catch (e) {}
     }
@@ -1360,178 +1130,544 @@ async function postCreatePublicReport(req, res) {
   }
 }
 
-// routes/posts.js -> kompletna funkcja postReaderFactCheck
 async function postReaderFactCheck(req, res) {
   try {
     const postId = req.params.id;
     const dbUser = req.dbUser;
+
     if (dbUser.isSuspended) {
       return res.status(403).send("Twoje konto jest tymczasowo zawieszone.");
+    }
+
+    if (!dbUser.isEditor) {
+      return res
+        .status(403)
+        .send(
+          "Brak uprawnień: Ręczna weryfikacja faktograficzna jest dostępna wyłącznie dla Redaktorów Serwisu.",
+        );
     }
 
     const originalPost = await Post.findById(postId);
     if (!originalPost) {
       return res.status(404).send("Nie odnaleziono podanego artykułu.");
     }
+
+    if (originalPost.isAbuseReport || originalPost.isFactCheckReport) {
+      return res
+        .status(403)
+        .send("Ten typ wpisu nie podlega weryfikacji faktograficznej.");
+    }
+
+    if (originalPost.visibility === "public") {
+      return res
+        .status(400)
+        .send(
+          "Posty publiczne są weryfikowane faktograficznie automatycznie po publikacji.",
+        );
+    }
+
+    const postAuthor = await User.findById(originalPost.authorId);
     if (
-      originalPost.visibility !== "public" ||
-      originalPost.isAbuseReport ||
-      originalPost.isFactCheckReport
+      !hasPermission(
+        dbUser,
+        originalPost.visibility,
+        "VIEW",
+        originalPost,
+        postAuthor,
+      )
     ) {
       return res
         .status(403)
-        .send("Brak uprawnień: Weryfikacji faktograficznej podlegają wyłącznie artykuły publiczne.");
+        .send("Brak uprawnień do wyświetlenia i weryfikacji tego wpisu.");
     }
 
-    const aiUser = await User.findOne({ normalizedEmail: "aisystent@poleopinii.pl" });
-    if (!aiUser) {
-      return res.status(500).send("Krytyczny błąd systemu: Profil wizualny AI nie został zainicjalizowany.");
-    }
-
-    const existingAnalysis = await Post.findOne({
-      parentPostId: originalPost._id,
-      isFactCheckReport: true,
-    });
-
-    if (existingAnalysis) {
-      return res.status(400).send("Ten post posiada już wygenerowany raport oceny wiarygodności.");
-    }
-
-    // Atomowa blokada przed równoległym uruchomieniem analizy
-    const lockedPost = await Post.findOneAndUpdate(
-      { _id: originalPost._id, isFactCheckPending: { $ne: true } },
-      { $set: { isFactCheckPending: true } },
-      { new: true }
+    const scheduleResult = await scheduleFactCheckInBackground(
+      originalPost,
+      req,
+      dbUser,
     );
-
-    if (!lockedPost) {
-      return res.status(409).send("Weryfikacja faktograficzna dla tego artykułu jest już w toku.");
+    if (!scheduleResult.started) {
+      return res.status(scheduleResult.status).send(scheduleResult.message);
     }
 
-    const bgReqContext = {
-      ip: req.ip || "127.0.0.1",
-      protocol: req.protocol,
-      host: req.get("host"),
-      get: (header) => (header.toLowerCase() === "host" ? req.get("host") : undefined),
-      dbUser: req.dbUser,
-      ws: req.ws,
-    };
-
-    res.status(202).json({
+    return res.status(202).json({
       success: true,
-      message: "Operacja w toku. Wynik weryfikacji będzie widoczny za kilka minut.",
-    });
-
-    setImmediate(async () => {
-      try {
-        const { GoogleGenAI } = require("@google/genai");
-        const { checkContentFacts } = require("../tools/validation");
-
-        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, apiVersion: "v1beta" });
-        const factCheckAnalysis = await checkContentFacts(ai, originalPost.title, originalPost.content);
-        const costUsd = await recordAiTokens({
-          input: factCheckAnalysis.meta.promptTokenCount || 0,
-          output: factCheckAnalysis.meta.candidatesTokenCount || 0,
-          thoughts: factCheckAnalysis.meta.thoughtsTokenCount || 0,
-          total: factCheckAnalysis.meta.totalTokenCount || 0,
-        });
-
-        const titleWords = (originalPost.title || "Wpis bez tytułu")
-          .trim()
-          .split(/\s+/);
-
-        const shortArticleTitle =
-          titleWords.length > 5
-            ? titleWords.slice(0, 5).join(" ") + "..."
-            : titleWords.join(" ");
-
-        const reportTitle = factCheckAnalysis.result.hasErrors
-          ? `⚠️ Korekta Faktograficzna AI: "${shortArticleTitle}"`
-          : `🟢 Certyfikat Wiarygodności AI: "${shortArticleTitle}"`;
-
-        const formattedContent = factCheckAnalysis.result.report
-          .split("\n")
-          .filter((line) => line.trim().length > 0)
-          .map((line) => `<p>${line.trim()}</p>`)
-          .join("");
-
-        const aiReportPost = new Post({
-          title: reportTitle,
-          author: aiUser.name,
-          authorEmail: aiUser.email,
-          authorId: aiUser._id,
-          authorAvatar: aiUser.avatarUrl,
-          content: formattedContent,
-          visibility: "public",
-          parentPostId: originalPost._id,
-          isAbuseReport: false,
-          isFactCheckReport: true,
-          hasFactCheckErrors: Boolean(factCheckAnalysis.result.hasErrors),
-        });
-
-        const savedReport = await aiReportPost.save();
-
-        // Zdejmujemy flagę oczekiwania po zapisaniu gotowego raportu
-        await Post.updateOne(
-          { _id: originalPost._id },
-          { $set: { isFactCheckPending: false } }
-        );
-
-        // Powiadomienie dla autora artykułu (jeśli wykryto błędy)
-        if (factCheckAnalysis.result.hasErrors) {
-          await mailer.sendFactCheckWarningEmail(originalPost, savedReport, bgReqContext);
-
-          await createNotification({
-            senderId: aiUser._id,
-            recipientId: originalPost.authorId,
-            type: "factcheck_warning",
-            postId: savedReport._id,
-          });
-
-          bgReqContext.ws?.sendNotification(originalPost.authorId, {
-            notificationType: "factcheck_warning",
-            senderName: aiUser.name,
-            postId: savedReport._id.toString(),
-            parentPostId: originalPost._id.toString(),
-            postTitle: savedReport.title,
-          });
-        }
-
-        // Powiadomienie WebSocket (i wpis na liście zdarzeń) dla każdego zlecającego weryfikację
-        await createNotification({
-          senderId: aiUser._id,
-          recipientId: dbUser._id,
-          type: "factcheck_ready",
-          postId: originalPost._id,
-          commentId: savedReport._id,
-        });
-
-        bgReqContext.ws?.sendNotification(dbUser._id, {
-          notificationType: "factcheck_ready",
-          senderName: aiUser.name,
-          postId: originalPost._id.toString(),
-          reportPostId: savedReport._id.toString(),
-          postTitle: originalPost.title || "Wpis bez tytułu",
-        });
-
-        await createLog(
-          bgReqContext,
-          `[PUBLICZNY FACT-CHECK AI] Użytkownik ${dbUser.name} wywołał analizę dla posta o ID: ${originalPost._id}. Wygenerowano polemikę o ID: ${savedReport._id} | Koszt: $${costUsd.toFixed(5)}`
-        );
-      } catch (bgErr) {
-        // W razie błędu zdejmujemy blokadę, aby można było ponowić próbę
-        await Post.updateOne(
-          { _id: originalPost._id },
-          { $set: { isFactCheckPending: false } }
-        ).catch(() => {});
-        console.error("Błąd potoku Fact-Checking AI w tle:", bgErr);
-      }
+      message:
+        "Operacja w toku. Wynik weryfikacji będzie widoczny za kilka minut.",
     });
   } catch (err) {
-    console.error("Błąd inicjalizacji publicznego potoku Fact-Checking AI:", err);
+    console.error(
+      "Błąd inicjalizacji redaktorskiego potoku Fact-Checking AI:",
+      err,
+    );
     if (!res.headersSent) {
-      return res.status(500).send("Wewnętrzny błąd serwera podczas inicjowania analityki tekstu.");
+      return res
+        .status(500)
+        .send("Wewnętrzny błąd serwera podczas inicjowania analityki tekstu.");
     }
   }
 }
 
+function buildBackgroundReqContext(req) {
+  return {
+    ip: req.ip || "127.0.0.1",
+    protocol: req.protocol,
+    host: req.get("host"),
+    get: (header) =>
+      header.toLowerCase() === "host" ? req.get("host") : undefined,
+    dbUser: req.dbUser,
+    ws: req.ws,
+  };
+}
+
+async function scheduleFactCheckInBackground(
+  targetPost,
+  req,
+  triggeredByUser = null,
+) {
+  if (!targetPost || targetPost.isAbuseReport || targetPost.isFactCheckReport) {
+    return {
+      started: false,
+      status: 403,
+      message: "Ten typ wpisu nie podlega weryfikacji faktograficznej.",
+    };
+  }
+
+  const aiUser = await User.findOne({
+    normalizedEmail: "aisystent@poleopinii.pl",
+  });
+  if (!aiUser) {
+    return {
+      started: false,
+      status: 500,
+      message:
+        "Krytyczny błąd systemu: Profil wizualny AI nie został zainicjalizowany.",
+    };
+  }
+
+  const existingAnalysis = await Post.findOne({
+    parentPostId: targetPost._id,
+    isFactCheckReport: true,
+  });
+  if (existingAnalysis) {
+    return {
+      started: false,
+      status: 400,
+      message: "Ten post posiada już wygenerowany raport oceny wiarygodności.",
+    };
+  }
+
+  // Atomowa blokada przed równoległym uruchomieniem analizy
+  const lockedPost = await Post.findOneAndUpdate(
+    { _id: targetPost._id, isFactCheckPending: { $ne: true } },
+    { $set: { isFactCheckPending: true } },
+    { new: true },
+  );
+
+  if (!lockedPost) {
+    return {
+      started: false,
+      status: 409,
+      message: "Weryfikacja faktograficzna dla tego artykułu jest już w toku.",
+    };
+  }
+
+  const bgReqContext = buildBackgroundReqContext(req);
+  const logInitiator = triggeredByUser
+    ? `Redaktor ${triggeredByUser.name}`
+    : `Automat publikacji (autor: ${targetPost.author})`;
+
+  setImmediate(async () => {
+    try {
+      const { GoogleGenAI } = require("@google/genai");
+      const { checkContentFacts } = require("../tools/validation");
+
+      const ai = new GoogleGenAI({
+        apiKey: process.env.GEMINI_API_KEY,
+        apiVersion: "v1beta",
+      });
+      const factCheckAnalysis = await checkContentFacts(
+        ai,
+        lockedPost.title,
+        lockedPost.content,
+      );
+      const costUsd = await recordAiTokens({
+        input: factCheckAnalysis.meta.promptTokenCount || 0,
+        output: factCheckAnalysis.meta.candidatesTokenCount || 0,
+        thoughts: factCheckAnalysis.meta.thoughtsTokenCount || 0,
+        total: factCheckAnalysis.meta.totalTokenCount || 0,
+      });
+
+      const titleWords = (lockedPost.title || "Wpis bez tytułu")
+        .trim()
+        .split(/\s+/);
+      const shortArticleTitle =
+        titleWords.length > 5
+          ? titleWords.slice(0, 5).join(" ") + "..."
+          : titleWords.join(" ");
+
+      const reportTitle = factCheckAnalysis.result.hasErrors
+        ? `⚠️ Korekta Faktograficzna AI: "${shortArticleTitle}"`
+        : `🟢 Certyfikat Wiarygodności AI: "${shortArticleTitle}"`;
+
+      const formattedContent = factCheckAnalysis.result.report
+        .split("\n")
+        .filter((line) => line.trim().length > 0)
+        .map((line) => `<p>${line.trim()}</p>`)
+        .join("");
+
+      const aiReportPost = new Post({
+        title: reportTitle,
+        author: aiUser.name,
+        authorEmail: aiUser.email,
+        authorId: aiUser._id,
+        authorAvatar: aiUser.avatarUrl,
+        content: formattedContent,
+        visibility: lockedPost.visibility,
+        parentPostId: lockedPost._id,
+        isAbuseReport: false,
+        isFactCheckReport: true,
+        hasFactCheckErrors: Boolean(factCheckAnalysis.result.hasErrors),
+      });
+
+      const savedReport = await aiReportPost.save();
+
+      await Post.updateOne(
+        { _id: lockedPost._id },
+        { $set: { isFactCheckPending: false } },
+      );
+
+      // 1. Powiadomienie dla autora artykułu o wyniku analizy oraz publikacja w social mediach po sukcesie
+      if (factCheckAnalysis.result.hasErrors) {
+        if (lockedPost.visibility === "public") {
+          await mailer.sendFactCheckWarningEmail(
+            lockedPost,
+            savedReport,
+            bgReqContext,
+          );
+        }
+
+        await createNotification({
+          senderId: aiUser._id,
+          recipientId: lockedPost.authorId,
+          type: "factcheck_warning",
+          postId: savedReport._id,
+        });
+
+        bgReqContext.ws?.sendNotification(lockedPost.authorId, {
+          notificationType: "factcheck_warning",
+          senderName: aiUser.name,
+          postId: lockedPost._id.toString(),
+          reportPostId: savedReport._id.toString(),
+          postTitle: savedReport.title,
+        });
+      } else {
+        // Pozytywna weryfikacja faktograficzna -> publikujemy w mediach społecznościowych,
+        // o ile artykuł nadal istnieje i nie został w międzyczasie wycofany do szkicu
+        const freshPost = await Post.findById(lockedPost._id);
+        if (
+          freshPost &&
+          freshPost.visibility === "public" &&
+          !freshPost.isAbuseReport &&
+          !freshPost.isModeratorLocked
+        ) {
+          await publishToAllSocials(freshPost, bgReqContext);
+        }
+
+        await createNotification({
+          senderId: aiUser._id,
+          recipientId: lockedPost.authorId,
+          type: "factcheck_ready",
+          postId: lockedPost._id,
+          commentId: savedReport._id,
+        });
+
+        bgReqContext.ws?.sendNotification(lockedPost.authorId, {
+          notificationType: "factcheck_ready",
+          senderName: aiUser.name,
+          postId: lockedPost._id.toString(),
+          reportPostId: savedReport._id.toString(),
+          postTitle: lockedPost.title || "Wpis bez tytułu",
+        });
+      }
+
+      // 2. Jeśli weryfikację zlecił ręcznie inny redaktor, jemu również wysyłamy powiadomienie o gotowym raporcie
+      if (
+        triggeredByUser &&
+        String(triggeredByUser._id) !== String(lockedPost.authorId)
+      ) {
+        await createNotification({
+          senderId: aiUser._id,
+          recipientId: triggeredByUser._id,
+          type: "factcheck_ready",
+          postId: lockedPost._id,
+          commentId: savedReport._id,
+        });
+
+        bgReqContext.ws?.sendNotification(triggeredByUser._id, {
+          notificationType: "factcheck_ready",
+          senderName: aiUser.name,
+          postId: lockedPost._id.toString(),
+          reportPostId: savedReport._id.toString(),
+          postTitle: lockedPost.title || "Wpis bez tytułu",
+        });
+      }
+
+      await createLog(
+        bgReqContext,
+        `[FACT-CHECK AI] ${logInitiator} -> post ID: ${lockedPost._id} (${lockedPost.visibility}). Raport ID: ${savedReport._id} | Błędy: ${factCheckAnalysis.result.hasErrors ? "TAK" : "NIE"} | Koszt: $${costUsd.toFixed(5)}`,
+      );
+    } catch (bgErr) {
+      await Post.updateOne(
+        { _id: lockedPost._id },
+        { $set: { isFactCheckPending: false } },
+      ).catch(() => {});
+      console.error("Błąd potoku Fact-Checking AI w tle:", bgErr);
+    }
+  });
+
+  return { started: true };
+}
+
+// =========================================================================
+// POMOCNICY TWORZENIA I EDYCJI POSTÓW (routes/posts.js)
+// =========================================================================
+
+function decodeHtmlTitle(rawTitle) {
+  return String(rawTitle || "")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+    .replace(/&#x27;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ");
+}
+
+function initSseStream(res) {
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders();
+}
+
+function sendSseEvent(res, payload) {
+  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+async function saveUploadedPostImage(file, prefix = "postImage") {
+  if (!file) return null;
+  const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
+  const ext = path.extname(file.originalname).toLowerCase();
+  const finalImageName = `${prefix}-${uniqueSuffix}${ext}`;
+  const targetPath = path.join(__dirname, "../public/uploads", finalImageName);
+  await fsPromises.writeFile(targetPath, file.buffer);
+  return "/uploads/" + finalImageName;
+}
+
+async function deleteOldPostImage(imageUrl) {
+  if (!imageUrl) return;
+  const oldImagePath = path.join(__dirname, "../public", imageUrl);
+  const resolvedOldPath = path.resolve(oldImagePath);
+  const allowedUploadDir = path.resolve(__dirname, "../public/uploads");
+  if (!resolvedOldPath.startsWith(allowedUploadDir)) return;
+
+  try {
+    await fsPromises.unlink(resolvedOldPath);
+  } catch (e) {
+    if (e.code !== "ENOENT") {
+      console.error("Błąd usuwania starego pliku posta:", e);
+    }
+  }
+}
+
+async function loadExistingImageAsset(imageUrl) {
+  if (!imageUrl) return null;
+  const resolvedImgPath = path.resolve(__dirname, "../public", imageUrl);
+  const allowedUploadDir = path.resolve(__dirname, "../public/uploads");
+  if (!resolvedImgPath.startsWith(allowedUploadDir)) return null;
+
+  const mimeByExt = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+  };
+  const ext = path.extname(resolvedImgPath).toLowerCase();
+  if (!mimeByExt[ext]) return null;
+
+  try {
+    const imgBuffer = await fsPromises.readFile(resolvedImgPath);
+    return { buffer: imgBuffer, mimetype: mimeByExt[ext] };
+  } catch (readErr) {
+    if (readErr.code !== "ENOENT") {
+      console.error("Błąd odczytu istniejącej grafiki do audytu AI:", readErr);
+    }
+    return null;
+  }
+}
+
+async function resolveParentPostContext(dbUser, parentPostId, requestedVisibility) {
+  if (!parentPostId || !ObjectId.isValid(parentPostId)) {
+    return {
+      isReplyOrReport: false,
+      isSelfContinuation: false,
+      parentPostTitle: "Wpis bez tytułu",
+      parentPostAuthorId: null,
+      effectiveVisibility: requestedVisibility,
+    };
+  }
+
+  const originalPost = await Post.findById(parentPostId);
+  if (!originalPost) {
+    return { errorStatus: 403, useAccessDenied: true };
+  }
+
+  if (originalPost.isAbuseReport) {
+    return {
+      errorStatus: 400,
+      errorMessage:
+        "Operacja niedozwolona: Nie można tworzyć artykułów polemicznych w odpowiedzi na zgłoszenie nadużycia.",
+    };
+  }
+
+  const isSelfContinuation = String(originalPost.authorId) === String(dbUser._id);
+
+  if (originalPost.visibility === "users" && !isSelfContinuation) {
+    return {
+      errorStatus: 403,
+      errorMessage:
+        "Operacja niedozwolona: Nie można tworzyć polemik w odpowiedzi na komunikaty i ogłoszenia systemowe.",
+    };
+  }
+
+  const originalAuthor = await User.findById(originalPost.authorId);
+  if (!hasPermission(dbUser, "user", "canReplyWithPost", originalAuthor)) {
+    return {
+      errorStatus: 403,
+      errorMessage:
+        "Publikacja zablokowana: Aktywna relacja blokowania uniemożliwia odpowiedź lub brak uprawnień dyskusyjnych.",
+    };
+  }
+
+  let effectiveVisibility = requestedVisibility;
+  if (!dbUser.isPublicAllowed && effectiveVisibility === "public") {
+    effectiveVisibility = "restricted";
+  }
+
+  return {
+    isReplyOrReport: true,
+    isSelfContinuation,
+    parentPostTitle: originalPost.title || "Wpis bez tytułu",
+    parentPostAuthorId: originalPost.authorId,
+    effectiveVisibility,
+  };
+}
+
+async function dispatchPostCreationSideEffects(savedPost, dbUser, req, isSelfContinuation) {
+  if (savedPost.visibility === "public" && !savedPost.isAbuseReport) {
+    scheduleFactCheckInBackground(savedPost, req, null).catch((err) =>
+      console.error("[postCreate] Błąd uruchomienia fact-checkingu w tle:", err),
+    );
+  }
+
+  if (savedPost.visibility === "editors") {
+    mailer.sendNewEditorPostNotification(dbUser, savedPost, req);
+  }
+
+  if (savedPost.visibility === "users") {
+    await createNotification({
+      senderId: dbUser._id,
+      recipientId: null,
+      type: "announcement",
+      postId: savedPost._id,
+    });
+
+    req.ws?.broadcastAnnouncement({
+      senderName: dbUser.displayName,
+      postId: savedPost._id.toString(),
+      postTitle: savedPost.title || "Nowy komunikat",
+    });
+  }
+
+  if (!savedPost.parentPostId || isSelfContinuation) return;
+
+  const originalPost = await Post.findById(savedPost.parentPostId);
+  if (!originalPost || String(originalPost.authorId) === String(dbUser._id)) {
+    return;
+  }
+
+  if (savedPost.isAbuseReport) {
+    await mailer.sendAbuseReportEmail(originalPost, savedPost, req);
+    await createLog(
+      req,
+      "[SYSTEM MAIL] Zarejestrowano i przekazano zgłoszenie nadużycia.",
+    );
+    return;
+  }
+
+  const targetAuthorDoc = await User.findById(originalPost.authorId);
+  if (!targetAuthorDoc || !targetAuthorDoc.email) return;
+
+  originalPost.authorEmail = targetAuthorDoc.email;
+  await mailer.sendReplyNotificationEmail(dbUser, req, originalPost, savedPost);
+  await createNotification({
+    senderId: dbUser._id,
+    recipientId: originalPost.authorId,
+    type: "reply_post",
+    postId: savedPost._id,
+  });
+
+  req.ws?.sendNotification(originalPost.authorId, {
+    notificationType: "reply_post",
+    senderName: dbUser.displayName,
+    postId: savedPost._id.toString(),
+    postTitle: savedPost.title || "Nowa polemika",
+  });
+}
+
+function renderCreatedPostCardHtml(savedPost, dbUser, parentMeta, req, res) {
+  const renderPost = {
+    _id: savedPost._id,
+    title: savedPost.title,
+    content: savedPost.content,
+    visibility: savedPost.visibility,
+    imageUrl: savedPost.imageUrl,
+    createdAt: savedPost.createdAt,
+    parentPostId: savedPost.parentPostId,
+    parentPostTitle: parentMeta.parentPostTitle,
+    parentPostAuthorId: parentMeta.parentPostAuthorId,
+    likesCount: 0,
+    viewsCount: 0,
+    isLikedByMe: false,
+    comments: [],
+    author: dbUser.displayName,
+    authorId: dbUser._id,
+    authorDetails: {
+      _id: dbUser._id,
+      name: dbUser.displayName,
+      avatarUrl: dbUser.avatarUrl || "/uploads/default-avatar.png",
+      role: dbUser.role,
+      hasFullAccess: dbUser.hasFullAccess,
+    },
+  };
+
+  const { getProfileUrl, urlAliases, feedView } = res.locals;
+  const isUserAdmin =
+    typeof isAdminId === "function" ? isAdminId(dbUser._id) : false;
+  const cardTemplate = feedView === "portal" ? "post-portal-card" : "post-card";
+
+  return renderPartial(cardTemplate, {
+    post: renderPost,
+    csrfToken: req.csrfToken(),
+    user: res.locals.user,
+    userBlocks: (dbUser.blocks || []).map((id) => id.toString()),
+    hasPermission,
+    generatePostExcerpt,
+    isAdmin: isUserAdmin,
+    DEFAULT_ASSETS,
+    getProfileUrl,
+    urlAliases,
+    SERVICE_NAME,
+  });
+}
