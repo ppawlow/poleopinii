@@ -296,9 +296,9 @@ async function postCheck(req, res) {
       `[ASYSTA REDAKTORSKA AI] Redaktor ${req.dbUser.name} wywołał fact-checking dla posta o ID: ${post._id} (autor: ${post.author}) | Koszt: $${costUsd.toFixed(5)}`,
     );
 
-    const formattedReportHtml = formatEditorFactCheckHtml(
-      factCheckAnalysis.result,
-    );
+    // const formattedReportHtml = formatEditorFactCheckHtml(
+    //   factCheckAnalysis.result,
+    // );
 
     const compiledReportHtml = renderMessage("factCheckReport", {
       hasErrors: factCheckAnalysis.result.hasErrors,

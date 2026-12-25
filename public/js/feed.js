@@ -1491,17 +1491,25 @@ function handleWsEditComment(data) {
   }
 }
 
-// public/js/feed.js -> zaktualizowana funkcja handleWsFactCheckCompleted
 function handleWsFactCheckCompleted(data) {
   if (!data.postId) return;
 
   const pendingBtn = document.getElementById(`factcheck-btn-${data.postId}`);
   if (pendingBtn) pendingBtn.remove();
 
-  const titleSpinner = document.getElementById(
-    `factcheck-title-spinner-${data.postId}`,
+  const statusBadge = document.getElementById(
+    `factcheck-status-badge-${data.postId}`,
   );
-  if (titleSpinner) titleSpinner.remove();
+  if (statusBadge) {
+    const hasErrors = data.notificationType === "factcheck_warning";
+    const anchor = data.reportPostId
+      ? `#factcheck-report-item-${data.reportPostId}`
+      : "";
+
+    statusBadge.innerHTML = hasErrors
+      ? `<a href="/posts/${data.postId}${anchor}" onclick="event.stopPropagation();" title="Weryfikacja AI wykryła zastrzeżenia faktograficzne" style="color: var(--alert-danger-text); font-size: 13px; text-decoration: none;"><i class="fa-solid fa-triangle-exclamation"></i></a>`
+      : `<a href="/posts/${data.postId}${anchor}" onclick="event.stopPropagation();" title="Zweryfikowano pozytywnie przez AI — brak zastrzeżeń" style="color: var(--alert-success-text); font-size: 13px; text-decoration: none;"><i class="fa-solid fa-circle-check"></i></a>`;
+  }
 
   if (window.location.pathname === `/posts/${data.postId}`) {
     const anchor = data.reportPostId

@@ -73,3 +73,21 @@
             )
                 i.fa-solid.fa-scale-balanced
                 span.btn-text Prawda?
+
+    //- 6. ZGŁOŚ NADUŻYCIE
+    if post.visibility === 'public' && (!user || String(user.id) !== String(post.authorId))
+        button.action-btn.abuse-trigger-btn(
+            type="button" 
+            onclick=`triggerAbuseReport('${post._id}', '${post.title ? post.title.replace(/'/g, "\\'") : "Wpis"}')` 
+            title="Zgłoś nadużycie" 
+            style="background: var(--alert-danger-bg); color: var(--alert-danger-text); border: 1px solid var(--alert-danger-border);"
+        )
+            i.fa-solid.fa-triangle-exclamation
+            span.btn-text Zgłoś nadużycie
+
+//- Sekcja komentarzy
+div(id=`comments-wrapper-${post._id}` style="display: none; width: 100%; margin-top: 16px;")
+    .article-comments-block(style="border-top: 1px solid var(--border-color); padding-top: 16px; font-family: sans-serif;")
+        h3(id=`discussion-heading-${post._id}` style="font-size: 16px; font-weight: 700; margin-bottom: 16px; color: var(--text-main);") 
+            | Dyskusja (#{post.comments ? post.comments.length : 0})
+        include post-comments.pug

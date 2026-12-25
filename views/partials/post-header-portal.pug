@@ -37,6 +37,19 @@ if post.imageUrl && !isWorkMode
             else if isWorkMode && post.visibility === 'public'
                 span(title="Publiczny" style="margin-left: 4px;") 🌐
 
+            //- Wskaźnik statusu weryfikacji faktograficznej AI
+            span.factcheck-status-badge(id=`factcheck-status-badge-${post._id}` style="margin-left: 6px; display: inline-flex; align-items: center;")
+                if post.isFactCheckPending
+                    span(title="Trwa weryfikacja faktograficzna AI w tle" style="color: var(--alert-warning-text); font-size: 13px;")
+                        i.fa-solid.fa-spinner.fa-spin
+                else if post.hasAiReport
+                    if post.hasFactCheckErrors
+                        a(href=`/posts/${post._id}` onclick="event.stopPropagation();" title="Weryfikacja AI wykryła zastrzeżenia faktograficzne" style="color: var(--alert-danger-text); font-size: 13px; text-decoration: none;")
+                            i.fa-solid.fa-triangle-exclamation
+                    else
+                        a(href=`/posts/${post._id}` onclick="event.stopPropagation();" title="Zweryfikowano pozytywnie przez AI — brak zastrzeżeń" style="color: var(--alert-success-text); font-size: 13px; text-decoration: none;")
+                            i.fa-solid.fa-circle-check
+
             if isWorkMode
                 a.post-direct-link(
                     href=`/posts/${post._id}`
@@ -72,9 +85,6 @@ if post.imageUrl && !isWorkMode
     if isSingleView
         h1.portal-single-title(style="font-size: 32px; font-weight: 800; color: var(--text-main); line-height: 1.25; margin: 14px 0 10px 0; text-align: left;")
             = post.title || 'Wpis bez tytułu'
-            if post.isFactCheckPending
-                span.factcheck-title-spinner(id=`factcheck-title-spinner-${post._id}` title="Trwa weryfikacja faktograficzna AI w tle" style="margin-left: 10px; font-size: 20px; color: var(--alert-warning-text); vertical-align: middle;")
-                    i.fa-solid.fa-spinner.fa-spin
     else
         div(style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-top: 10px;")
             h2.portal-card-title(id=`title-text-${post._id}`)
@@ -82,9 +92,6 @@ if post.imageUrl && !isWorkMode
                     span #{post.title || 'Wpis bez tytułu'}
                 else
                     a(href=`/posts/${post._id}`) #{post.title || 'Wpis bez tytułu'}
-                if post.isFactCheckPending
-                    span.factcheck-title-spinner(id=`factcheck-title-spinner-${post._id}` title="Trwa weryfikacja faktograficzna AI w tle" style="margin-left: 8px; font-size: 15px; color: var(--alert-warning-text); vertical-align: middle;")
-                        i.fa-solid.fa-spinner.fa-spin
             if isWorkMode
                 i.fa-solid.fa-chevron-down.accordion-icon(style="color: #65676b; transition: transform 0.3s; margin-top: 6px; flex-shrink: 0;")
 

@@ -289,6 +289,20 @@ async function getScopedPosts(req, options = {}) {
         viewsCount: { $ifNull: ["$viewsCount", 0] },
         isFactCheckPending: { $ifNull: ["$isFactCheckPending", false] },
         hasAiReport: { $gt: [{ $size: "$aiFactCheckDocs" }, 0] },
+        hasFactCheckErrors: {
+          $gt: [
+            {
+              $size: {
+                $filter: {
+                  input: "$aiFactCheckDocs",
+                  as: "doc",
+                  cond: { $eq: ["$$doc.hasFactCheckErrors", true] },
+                },
+              },
+            },
+            0,
+          ],
+        },
         parentPostTitle: {
           $ifNull: ["$parentPostDetails.title", "Wpis bez tytułu"],
         },

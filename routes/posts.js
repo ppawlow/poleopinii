@@ -93,7 +93,6 @@ module.exports = express
   .use("/:id/comments", require("./comments"));
 
 // OŚ CZASU / ARTYKUŁ SINGLE
-// OŚ CZASU / ARTYKUŁ SINGLE
 async function getId(req, res) {
   try {
     const postId = req.params.id;
@@ -153,6 +152,13 @@ async function getId(req, res) {
       .slice(0, 5);
 
     const hasAiReport = factCheckReports.length > 0;
+    const hasFactCheckErrors = factCheckReports.some(
+      (r) => r.hasFactCheckErrors === true,
+    );
+
+    post.hasAiReport = hasAiReport;
+    post.hasFactCheckErrors = hasFactCheckErrors;
+
     const userIsAdmin = isAdminId(req.dbUser?.id) || false;
 
     const abuseReports = abuseAndReplyPostsRaw
@@ -188,6 +194,7 @@ async function getId(req, res) {
       otherPosts,
       factCheckReports,
       hasAiReport,
+      hasFactCheckErrors,
       debatePosts,
       abuseReports,
       userBlocks,
