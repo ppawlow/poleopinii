@@ -1272,7 +1272,7 @@ async function scheduleFactCheckInBackground(
   }
 
   const bgReqContext = buildBackgroundReqContext(req);
-const logInitiator = triggeredByUser
+  const logInitiator = triggeredByUser
   ? `Użytkownik ${triggeredByUser.name}`
   : `Automat publikacji (autor: ${targetPost.author})`;
 
@@ -1310,7 +1310,9 @@ const logInitiator = triggeredByUser
 
       const reportTitle = factCheckAnalysis.result.hasErrors
         ? `⚠️ Korekta Faktograficzna AI: "${shortArticleTitle}"`
-        : `🟢 Certyfikat Wiarygodności AI: "${shortArticleTitle}"`;
+        : factCheckAnalysis.result.skippedFactCheck
+          ? `🟢 Opinia / Esej (Bez twierdzeń faktograficznych): "${shortArticleTitle}"`
+          : `🟢 Certyfikat Wiarygodności AI: "${shortArticleTitle}"`;
 
       const formattedContent = formatFactCheckReportHtml(
         factCheckAnalysis.result,
@@ -1413,9 +1415,13 @@ const logInitiator = triggeredByUser
         });
       }
 
+      const modeLabel = factCheckAnalysis.result.skippedFactCheck
+        ? "TRIAGE-OPINIA (pominięto deep search)"
+        : "PEŁNY FACT-CHECK";
+
       await createLog(
         bgReqContext,
-        `[FACT-CHECK AI] ${logInitiator} -> post ID: ${lockedPost._id} (${lockedPost.visibility}). Raport ID: ${savedReport._id} | Błędy: ${factCheckAnalysis.result.hasErrors ? "TAK" : "NIE"} | Koszt: $${costUsd.toFixed(5)}`,
+        `[FACT-CHECK AI - ${modeLabel}] ${logInitiator} -> post ID: ${lockedPost._id} (${lockedPost.visibility}). Raport ID: ${savedReport._id} | Błędy: ${factCheckAnalysis.result.hasErrors ? "TAK" : "NIE"} | Koszt: $${costUsd.toFixed(5)}`,
       );
     } catch (bgErr) {
       await Post.updateOne(

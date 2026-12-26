@@ -254,13 +254,92 @@ Zwróć dane wyłącznie jako ustrukturyzowany obiekt JSON z polami:
 };
 
 /**
- * ETAP 2: Autodetekcja błędów faktograficznych (Fact-Checking z Google Search)
+ * KROK 1 (Triage): Szybka ocena, czy artykuł zawiera obiektywnie weryfikowalne twierdzenia faktograficzne
+ * (bez uruchamiania Google Search i bez wysokiego poziomu myślenia).
  */
-// tools/validation.js -> zaktualizowana funkcja tools.checkContentFacts
+tools.classifyVerifiableClaims = async function (ai, title, plainText) {
+  const fullTextToAnalyze = `Tytuł: ${title}\nTreść:\n${plainText}`;
+
+  const triageInstruction = `Jesteś klasyfikatorem redakcyjnym oddzielającym czystą opinię/eseistykę od twierdzeń o faktach.
+Oceń, czy przesłany tekst zawiera JAKIEKOLWIEK obiektywnie weryfikowalne twierdzenia dotyczące rzeczywistości (np. konkretne daty, dane liczbowe, statystyki, wydarzenia historyczne lub bieżące, informacje o osobach publicznych, instytucjach, przepisach prawa, odkryciach naukowych, geografii lub dosłowne cytaty przypisywane innym osobom).
+
+ZASADY KLASYFIKACJI:
+- Ustaw 'hasVerifiableClaims' na false, jeśli tekst składa się WYŁĄCZNIE z:
+  * osobistych przemyśleń, refleksji filozoficznych, moralnych lub światopoglądowych autora,
+  * subiektywnych ocen, prognoz, życzeń, metafor literackich lub poezji,
+  * hipotez i pytań retorycznych bez powoływania się na konkretne dane, wydarzenia, badania lub cudze wypowiedzi.
+- Ustaw 'hasVerifiableClaims' na true, jeśli w tekście pojawia się choćby jedno konkretne twierdzenie o faktach, które można potwierdzić lub obalić w zewnętrznych źródłach.`;
+
+  const response = await ai.models.generateContent({
+    model: AI_CONFIG.GEMINI_MODEL,
+    contents: fullTextToAnalyze,
+    config: {
+      thinkingConfig: { thinkingLevel: "low" },
+      systemInstruction: triageInstruction,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: {
+          hasVerifiableClaims: { type: "BOOLEAN" },
+          categoryLabel: {
+            type: "STRING",
+            description:
+              "Krótka etykieta charakteru tekstu, np. 'Esej filozoficzny / opinia subiektywna' lub 'Publicystyka zawierająca odniesienia do faktów'",
+          },
+        },
+        required: ["hasVerifiableClaims", "categoryLabel"],
+      },
+    },
+  });
+
+  return {
+    result: JSON.parse(response.text),
+    meta: response.usageMetadata || {
+      promptTokenCount: 0,
+      candidatesTokenCount: 0,
+      thoughtsTokenCount: 0,
+      totalTokenCount: 0,
+    },
+  };
+};
+
+/**
+ * ETAP 2: Dwustopniowa weryfikacja faktograficzna (Triage -> opcjonalny Fact-Checking z Google Search)
+ */
 tools.checkContentFacts = async function (ai, title, content) {
-  const fullTextToAnalyze = `Tytuł: ${title}\nTreść: ${content.replace(/<\/?[^>]+(>|$)/g, " ").replace(/\s+/g, " ").trim()}`;
+  const plainText = content
+    .replace(/<\/?[^>]+(>|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // 1. KROK WSTĘPNY (Triage - niski koszt, bez Google Search)
+  const triage = await tools.classifyVerifiableClaims(ai, title, plainText);
+  const triageMeta = triage.meta || {};
+
+  if (!triage.result?.hasVerifiableClaims) {
+    const label =
+      triage.result?.categoryLabel || "Tekst opiniotwórczy / refleksyjny";
+    return {
+      result: {
+        hasErrors: false,
+        skippedFactCheck: true,
+        summary: `Weryfikacja pomyślna (${label}). Artykuł wyraża subiektywne refleksje i opinie autora — nie zawiera obiektywnie weryfikowalnych twierdzeń faktograficznych wymagających sprawdzenia w źródłach.`,
+        findings: [],
+      },
+      meta: {
+        promptTokenCount: triageMeta.promptTokenCount || 0,
+        candidatesTokenCount: triageMeta.candidatesTokenCount || 0,
+        thoughtsTokenCount: triageMeta.thoughtsTokenCount || 0,
+        totalTokenCount: triageMeta.totalTokenCount || 0,
+      },
+    };
+  }
+
+  // 2. KROK WŁAŚCIWY (Głęboki Fact-Checking z Google Search Grounding)
+  const fullTextToAnalyze = `Tytuł: ${title}\nTreść: ${plainText}`;
   const factCheckInstruction = `Jesteś niezależnym, obiektywnym ekspertem weryfikującym fakty (Fact-checker).
   Przeanalizuj przesłany artykuł prasowy pod względem faktograficznym przy użyciu narzędzia Google Search. Wykryj wszelkie kłamstwa, rażące manipulacje, nieprawdziwe daty, błędne nazwiska, przeinaczone statystyki lub zmyślone wydarzenia.
+  Subiektywne oceny, opinie i komentarze autora pozostaw bez zastrzeżeń — weryfikuj wyłącznie obiektywne twierdzenia o faktach.
 
   ZASADY ZWRACANIA WYNIKU:
   - Jeśli artykuł zawiera błędy faktograficzne lub informacje wprowadzające w błąd, ustaw 'hasErrors' na true oraz wypełnij tablicę 'findings'.
@@ -300,13 +379,24 @@ tools.checkContentFacts = async function (ai, title, content) {
     },
   });
 
+  const deepMeta = response.usageMetadata || {};
+
   return {
-    result: JSON.parse(response.text),
-    meta: response.usageMetadata || {
-      promptTokenCount: 0,
-      candidatesTokenCount: 0,
-      thoughtsTokenCount: 0,
-      totalTokenCount: 0,
+    result: {
+      ...JSON.parse(response.text),
+      skippedFactCheck: false,
+    },
+    meta: {
+      promptTokenCount:
+        (triageMeta.promptTokenCount || 0) + (deepMeta.promptTokenCount || 0),
+      candidatesTokenCount:
+        (triageMeta.candidatesTokenCount || 0) +
+        (deepMeta.candidatesTokenCount || 0),
+      thoughtsTokenCount:
+        (triageMeta.thoughtsTokenCount || 0) +
+        (deepMeta.thoughtsTokenCount || 0),
+      totalTokenCount:
+        (triageMeta.totalTokenCount || 0) + (deepMeta.totalTokenCount || 0),
     },
   };
 };
