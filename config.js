@@ -80,8 +80,11 @@ POST_VISIBILITY: ["public", "restricted", "private", "editors", "users"],
       INPUT_PER_1M: Number(process.env.AI_PRICE_INPUT_1M) || 3.0,
       OUTPUT_PER_1M: Number(process.env.AI_PRICE_OUTPUT_1M) || 15.0,
     },
-    // Próg długości tekstu (w znakach) uruchamiający ekstrakcję tez w Etapie 1:
-    // 0 = zawsze ekstraktuj tezy | np. 2500 = tylko dla długich tekstów | 25000 = nigdy (pełny tekst)
+    // Tryb i próg długości tekstu (w znakach) dla Etapu 1 (Triage / Ekstrakcja tez):
+    // -1    = całkowite pominięcie Kroku 1 (od razu pełny Fact-Check z Google Search)
+    //  0    = Krok 1 + ekstrakcja tez ZAWSZE aktywna
+    // 2500  = Krok 1 zawsze, ekstrakcja tez od 2500 znaków (domyślnie)
+    // 25000 = Krok 1 zawsze, bez ekstrakcji tez (pełny tekst w Etapie 2)
     FACTCHECK_EXTRACTION_MIN_CHARS:
       process.env.FACTCHECK_EXTRACTION_MIN_CHARS !== undefined
         ? Number(process.env.FACTCHECK_EXTRACTION_MIN_CHARS)

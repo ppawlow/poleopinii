@@ -323,6 +323,7 @@ ZASADY KLASYFIKACJI:
   };
 };
 
+// tools/validation.js -> zaktualizowana funkcja tools.checkContentFacts
 tools.checkContentFacts = async function (ai, title, content) {
   const plainText = content
     .replace(/<\/?[^>]+(>|$)/g, " ")
@@ -335,53 +336,59 @@ tools.checkContentFacts = async function (ai, title, content) {
       ? AI_CONFIG.FACTCHECK_EXTRACTION_MIN_CHARS
       : 2500;
 
-  const shouldExtractClaims = plainText.length >= minCharsForExtraction;
+  const isTriageEnabled = minCharsForExtraction >= 0;
+  let triageMeta = {};
+  let usedClaimsExtraction = false;
+  let deepCheckInput = `Tytuł: ${title}\nTreść: ${plainText}`;
 
-  // 1. KROK WSTĘPNY (Triage + opcjonalna ekstrakcja tez)
-  const triage = await tools.classifyVerifiableClaims(
-    ai,
-    title,
-    plainText,
-    shouldExtractClaims,
-  );
-  const triageMeta = triage.meta || {};
+  // 1. KROK WSTĘPNY (Triage + opcjonalna ekstrakcja tez) — uruchamiany, gdy FACTCHECK_EXTRACTION_MIN_CHARS >= 0
+  if (isTriageEnabled) {
+    const shouldExtractClaims = plainText.length >= minCharsForExtraction;
+    const triage = await tools.classifyVerifiableClaims(
+      ai,
+      title,
+      plainText,
+      shouldExtractClaims,
+    );
+    triageMeta = triage.meta || {};
 
-  if (!triage.result?.hasVerifiableClaims) {
-    const label =
-      triage.result?.categoryLabel || "Tekst opiniotwórczy / refleksyjny";
-    return {
-      result: {
-        hasErrors: false,
-        skippedFactCheck: true,
-        usedClaimsExtraction: false,
-        summary: `Weryfikacja pomyślna (${label}). Artykuł wyraża subiektywne refleksje i opinie autora — nie zawiera obiektywnie weryfikowalnych twierdzeń faktograficznych wymagających sprawdzenia w źródłach.`,
-        findings: [],
-      },
-      meta: {
-        promptTokenCount: triageMeta.promptTokenCount || 0,
-        candidatesTokenCount: triageMeta.candidatesTokenCount || 0,
-        thoughtsTokenCount: triageMeta.thoughtsTokenCount || 0,
-        totalTokenCount: triageMeta.totalTokenCount || 0,
-      },
-    };
-  }
+    if (!triage.result?.hasVerifiableClaims) {
+      const label =
+        triage.result?.categoryLabel || "Tekst opiniotwórczy / refleksyjny";
+      return {
+        result: {
+          hasErrors: false,
+          skippedFactCheck: true,
+          skippedTriage: false,
+          usedClaimsExtraction: false,
+          summary: `Weryfikacja pomyślna (${label}). Artykuł wyraża subiektywne refleksje i opinie autora — nie zawiera obiektywnie weryfikowalnych twierdzeń faktograficznych wymagających sprawdzenia w źródłach.`,
+          findings: [],
+        },
+        meta: {
+          promptTokenCount: triageMeta.promptTokenCount || 0,
+          candidatesTokenCount: triageMeta.candidatesTokenCount || 0,
+          thoughtsTokenCount: triageMeta.thoughtsTokenCount || 0,
+          totalTokenCount: triageMeta.totalTokenCount || 0,
+        },
+      };
+    }
 
-  // 2. KROK WŁAŚCIWY (Głęboki Fact-Checking z Google Search Grounding)
-  const extractedList = Array.isArray(triage.result?.extractedClaims)
-    ? triage.result.extractedClaims
-    : [];
-  const usedClaimsExtraction =
-    shouldExtractClaims && extractedList.length > 0;
+    const extractedList = Array.isArray(triage.result?.extractedClaims)
+      ? triage.result.extractedClaims
+      : [];
+    usedClaimsExtraction = shouldExtractClaims && extractedList.length > 0;
 
-  const deepCheckInput = usedClaimsExtraction
-    ? `Tytuł artykułu: ${title}\nWyodrębnione twierdzenia faktograficzne do weryfikacji:\n${extractedList
+    if (usedClaimsExtraction) {
+      deepCheckInput = `Tytuł artykułu: ${title}\nWyodrębnione twierdzenia faktograficzne do weryfikacji:\n${extractedList
         .map(
           (c, i) =>
             `${i + 1}. Twierdzenie: "${c.standaloneClaim}" | Dosłowny cytat z artykułu: "${c.quote}"`,
         )
-        .join("\n")}`
-    : `Tytuł: ${title}\nTreść: ${plainText}`;
+        .join("\n")}`;
+    }
+  }
 
+  // 2. KROK WŁAŚCIWY (Głęboki Fact-Checking z Google Search Grounding)
   const factCheckInstruction = `Jesteś niezależnym, obiektywnym ekspertem weryfikującym fakty (Fact-checker).
   Przeanalizuj przesłany materiał pod względem faktograficznym przy użyciu narzędzia Google Search. Wykryj wszelkie kłamstwa, rażące manipulacje, nieprawdziwe daty, błędne nazwiska, przeinaczone statystyki lub zmyślone wydarzenia.
   Subiektywne oceny, opinie i komentarze autora pozostaw bez zastrzeżeń — weryfikuj wyłącznie obiektywne twierdzenia o faktach.
@@ -430,6 +437,7 @@ tools.checkContentFacts = async function (ai, title, content) {
     result: {
       ...JSON.parse(response.text),
       skippedFactCheck: false,
+      skippedTriage: !isTriageEnabled,
       usedClaimsExtraction,
     },
     meta: {
