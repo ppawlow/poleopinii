@@ -1417,7 +1417,9 @@ async function scheduleFactCheckInBackground(
 
       const modeLabel = factCheckAnalysis.result.skippedFactCheck
         ? "TRIAGE-OPINIA (pominięto deep search)"
-        : "PEŁNY FACT-CHECK";
+        : factCheckAnalysis.result.usedClaimsExtraction
+          ? "EKSTRAKCJA TEZ + FACT-CHECK"
+          : "PEŁNY TEKST + FACT-CHECK";
 
       await createLog(
         bgReqContext,

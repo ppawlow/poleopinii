@@ -80,6 +80,12 @@ POST_VISIBILITY: ["public", "restricted", "private", "editors", "users"],
       INPUT_PER_1M: Number(process.env.AI_PRICE_INPUT_1M) || 3.0,
       OUTPUT_PER_1M: Number(process.env.AI_PRICE_OUTPUT_1M) || 15.0,
     },
+    // Próg długości tekstu (w znakach) uruchamiający ekstrakcję tez w Etapie 1:
+    // 0 = zawsze ekstraktuj tezy | np. 2500 = tylko dla długich tekstów | 25000 = nigdy (pełny tekst)
+    FACTCHECK_EXTRACTION_MIN_CHARS:
+      process.env.FACTCHECK_EXTRACTION_MIN_CHARS !== undefined
+        ? Number(process.env.FACTCHECK_EXTRACTION_MIN_CHARS)
+        : 2500,
 
     // Częstotliwość odpytywania w formacie CRON
     // Przykłady:

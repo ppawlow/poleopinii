@@ -253,12 +253,21 @@ Zwróć dane wyłącznie jako ustrukturyzowany obiekt JSON z polami:
   };
 };
 
-/**
- * KROK 1 (Triage): Szybka ocena, czy artykuł zawiera obiektywnie weryfikowalne twierdzenia faktograficzne
- * (bez uruchamiania Google Search i bez wysokiego poziomu myślenia).
- */
-tools.classifyVerifiableClaims = async function (ai, title, plainText) {
+// tools/validation.js -> zaktualizowane funkcje classifyVerifiableClaims i checkContentFacts
+tools.classifyVerifiableClaims = async function (
+  ai,
+  title,
+  plainText,
+  extractClaims = false,
+) {
   const fullTextToAnalyze = `Tytuł: ${title}\nTreść:\n${plainText}`;
+
+  const extractionRule = extractClaims
+    ? `\n- Ponieważ włączono tryb ekstrakcji tez: jeśli 'hasVerifiableClaims' wynosi true, wypisz WSZYSTKIE obiektywnie weryfikowalne twierdzenia z tekstu w tablicy 'extractedClaims'. Każdy element musi zawierać:
+  * 'quote': dokładny, dosłowny fragment zdania z artykułu (bez cudzysłowów zewnętrznych),
+  * 'standaloneClaim': pełne, samodzielne twierdzenie faktograficzne uzupełnione o kontekst z artykułu (np. nazwę ustawy, instytucji, datę lub osobę z wcześniejszych akapitów), tak aby można je było zweryfikować bez czytania reszty tekstu.
+- Jeśli 'hasVerifiableClaims' wynosi false, zwróć pustą tablicę 'extractedClaims' ([]).`
+    : `\n- Zwróć pustą tablicę 'extractedClaims' ([]).`;
 
   const triageInstruction = `Jesteś klasyfikatorem redakcyjnym oddzielającym czystą opinię/eseistykę od twierdzeń o faktach.
 Oceń, czy przesłany tekst zawiera JAKIEKOLWIEK obiektywnie weryfikowalne twierdzenia dotyczące rzeczywistości (np. konkretne daty, dane liczbowe, statystyki, wydarzenia historyczne lub bieżące, informacje o osobach publicznych, instytucjach, przepisach prawa, odkryciach naukowych, geografii lub dosłowne cytaty przypisywane innym osobom).
@@ -268,7 +277,7 @@ ZASADY KLASYFIKACJI:
   * osobistych przemyśleń, refleksji filozoficznych, moralnych lub światopoglądowych autora,
   * subiektywnych ocen, prognoz, życzeń, metafor literackich lub poezji,
   * hipotez i pytań retorycznych bez powoływania się na konkretne dane, wydarzenia, badania lub cudze wypowiedzi.
-- Ustaw 'hasVerifiableClaims' na true, jeśli w tekście pojawia się choćby jedno konkretne twierdzenie o faktach, które można potwierdzić lub obalić w zewnętrznych źródłach.`;
+- Ustaw 'hasVerifiableClaims' na true, jeśli w tekście pojawia się choćby jedno konkretne twierdzenie o faktach, które można potwierdzić lub obalić w zewnętrznych źródłach.${extractionRule}`;
 
   const response = await ai.models.generateContent({
     model: AI_CONFIG.GEMINI_MODEL,
@@ -286,8 +295,19 @@ ZASADY KLASYFIKACJI:
             description:
               "Krótka etykieta charakteru tekstu, np. 'Esej filozoficzny / opinia subiektywna' lub 'Publicystyka zawierająca odniesienia do faktów'",
           },
+          extractedClaims: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                quote: { type: "STRING" },
+                standaloneClaim: { type: "STRING" },
+              },
+              required: ["quote", "standaloneClaim"],
+            },
+          },
         },
-        required: ["hasVerifiableClaims", "categoryLabel"],
+        required: ["hasVerifiableClaims", "categoryLabel", "extractedClaims"],
       },
     },
   });
@@ -303,17 +323,27 @@ ZASADY KLASYFIKACJI:
   };
 };
 
-/**
- * ETAP 2: Dwustopniowa weryfikacja faktograficzna (Triage -> opcjonalny Fact-Checking z Google Search)
- */
 tools.checkContentFacts = async function (ai, title, content) {
   const plainText = content
     .replace(/<\/?[^>]+(>|$)/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 
-  // 1. KROK WSTĘPNY (Triage - niski koszt, bez Google Search)
-  const triage = await tools.classifyVerifiableClaims(ai, title, plainText);
+  const minCharsForExtraction =
+    typeof AI_CONFIG.FACTCHECK_EXTRACTION_MIN_CHARS === "number" &&
+    !Number.isNaN(AI_CONFIG.FACTCHECK_EXTRACTION_MIN_CHARS)
+      ? AI_CONFIG.FACTCHECK_EXTRACTION_MIN_CHARS
+      : 2500;
+
+  const shouldExtractClaims = plainText.length >= minCharsForExtraction;
+
+  // 1. KROK WSTĘPNY (Triage + opcjonalna ekstrakcja tez)
+  const triage = await tools.classifyVerifiableClaims(
+    ai,
+    title,
+    plainText,
+    shouldExtractClaims,
+  );
   const triageMeta = triage.meta || {};
 
   if (!triage.result?.hasVerifiableClaims) {
@@ -323,6 +353,7 @@ tools.checkContentFacts = async function (ai, title, content) {
       result: {
         hasErrors: false,
         skippedFactCheck: true,
+        usedClaimsExtraction: false,
         summary: `Weryfikacja pomyślna (${label}). Artykuł wyraża subiektywne refleksje i opinie autora — nie zawiera obiektywnie weryfikowalnych twierdzeń faktograficznych wymagających sprawdzenia w źródłach.`,
         findings: [],
       },
@@ -336,22 +367,36 @@ tools.checkContentFacts = async function (ai, title, content) {
   }
 
   // 2. KROK WŁAŚCIWY (Głęboki Fact-Checking z Google Search Grounding)
-  const fullTextToAnalyze = `Tytuł: ${title}\nTreść: ${plainText}`;
+  const extractedList = Array.isArray(triage.result?.extractedClaims)
+    ? triage.result.extractedClaims
+    : [];
+  const usedClaimsExtraction =
+    shouldExtractClaims && extractedList.length > 0;
+
+  const deepCheckInput = usedClaimsExtraction
+    ? `Tytuł artykułu: ${title}\nWyodrębnione twierdzenia faktograficzne do weryfikacji:\n${extractedList
+        .map(
+          (c, i) =>
+            `${i + 1}. Twierdzenie: "${c.standaloneClaim}" | Dosłowny cytat z artykułu: "${c.quote}"`,
+        )
+        .join("\n")}`
+    : `Tytuł: ${title}\nTreść: ${plainText}`;
+
   const factCheckInstruction = `Jesteś niezależnym, obiektywnym ekspertem weryfikującym fakty (Fact-checker).
-  Przeanalizuj przesłany artykuł prasowy pod względem faktograficznym przy użyciu narzędzia Google Search. Wykryj wszelkie kłamstwa, rażące manipulacje, nieprawdziwe daty, błędne nazwiska, przeinaczone statystyki lub zmyślone wydarzenia.
+  Przeanalizuj przesłany materiał pod względem faktograficznym przy użyciu narzędzia Google Search. Wykryj wszelkie kłamstwa, rażące manipulacje, nieprawdziwe daty, błędne nazwiska, przeinaczone statystyki lub zmyślone wydarzenia.
   Subiektywne oceny, opinie i komentarze autora pozostaw bez zastrzeżeń — weryfikuj wyłącznie obiektywne twierdzenia o faktach.
 
   ZASADY ZWRACANIA WYNIKU:
-  - Jeśli artykuł zawiera błędy faktograficzne lub informacje wprowadzające w błąd, ustaw 'hasErrors' na true oraz wypełnij tablicę 'findings'.
+  - Jeśli materiał zawiera błędy faktograficzne lub informacje wprowadzające w błąd, ustaw 'hasErrors' na true oraz wypełnij tablicę 'findings'.
   - Każdy element w tablicy 'findings' musi reprezentować jedną, konkretną niezgodność z faktami i zawierać dwa pola:
-    1. 'quote': dokładny, dosłowny cytat zdania lub fragmentu z przesłanego artykułu, który wprowadza w błąd (bez cudzysłowów zewnętrznych — zostaną dodane automatycznie).
+    1. 'quote': dokładny, dosłowny cytat zdania lub fragmentu z artykułu, który wprowadza w błąd (bez cudzysłowów zewnętrznych — zostaną dodane automatycznie; jeśli podano 'Dosłowny cytat z artykułu', użyj dokładnie jego treści).
     2. 'correction': zwięzłe, merytoryczne wyjaśnienie w języku polskim, na czym polega błąd i jakie są rzeczywiste fakty potwierdzone w źródłach.
   - W polu 'summary' wpisz krótkie podsumowanie jednym zdaniem (np. „Wykryto 2 niezgodności faktograficzne wymagające sprostowania.” lub „Weryfikacja pomyślna. Nie wykryto błędów faktograficznych.”).
-  - Jeśli artykuł nie zawiera błędów faktograficznych, ustaw 'hasErrors' na false oraz zwróć pustą tablicę 'findings' ([]).`;
+  - Jeśli materiał nie zawiera błędów faktograficznych, ustaw 'hasErrors' na false oraz zwróć pustą tablicę 'findings' ([]).`;
 
   const response = await ai.models.generateContent({
     model: AI_CONFIG.GEMINI_MODEL,
-    contents: fullTextToAnalyze,
+    contents: deepCheckInput,
     config: {
       thinkingConfig: { thinkingLevel: "high" },
       tools: [{ googleSearch: {} }],
@@ -385,6 +430,7 @@ tools.checkContentFacts = async function (ai, title, content) {
     result: {
       ...JSON.parse(response.text),
       skippedFactCheck: false,
+      usedClaimsExtraction,
     },
     meta: {
       promptTokenCount:
