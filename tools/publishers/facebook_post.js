@@ -1,11 +1,14 @@
 const { createLog } = require("../systemLog");
 const { SERVICE_NAME } = require("../../config");
-const { generatePostExcerpt } = require("../excerptHelper");
+
+const { extractFullLeadOrFallback } = require("../excerptHelper");
 const { Post } = require("../db");
 
 const FB_GRAPH_VERSION = "v21.0";
-const MAX_EXCERPT_LENGTH = 220;
+const MAX_EXCERPT_LENGTH = 600;
 const fbApi = `https://graph.facebook.com/${FB_GRAPH_VERSION}/`;
+
+
 
 /**
  * Publikuje post publiczny na fanpage'u Facebooka za pomocą Graph API.
@@ -35,7 +38,8 @@ async function publishPostToFacebook(post, req) {
     const profilePath = req.dbUser?.profileUrl || `/profile/${post.authorId}`;
     const authorProfileUrl = `${baseUrl}${profilePath}`;
 
-    const excerpt = generatePostExcerpt(post.content, MAX_EXCERPT_LENGTH);
+    // const excerpt = generatePostExcerpt(post.content, MAX_EXCERPT_LENGTH);
+    const excerpt = extractFullLeadOrFallback(post, MAX_EXCERPT_LENGTH);
 
     const fbMessage = [
       // `📰 ${post.title}`,

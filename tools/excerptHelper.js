@@ -75,4 +75,48 @@ function generatePostExcerpt(htmlContent, maxLength = 220) {
   return truncateToWord(plainFallback, maxLength);
 }
 
-module.exports = { generatePostExcerpt, stripHtmlAndEntities, truncateToWord };
+
+// tools/excerptHelper.js -> dopisz przed module.exports
+/**
+ * Wyciąga PEŁNY blok <lead> lub <blockquote> z początku posta bez ucinania.
+ * Jeśli artykuł nie posiada zajawki, pobiera pierwsze maxLength znaków (domyślnie 600)
+ * z treści artykułu do końca ostatniego pełnego słowa.
+ */
+function extractFullLeadOrFallback(post, maxLength = 600) {
+  const cleanedStart = String(post?.content || "")
+    .replace(/^(?:\s*<p>(?:\s|<br\s*\/?>|&nbsp;|\u00a0)*<\/p>\s*)+/i, "")
+    .trim();
+
+  const leadMatch = cleanedStart.match(
+    /^\s*<(?:lead|blockquote|quote)[^>]*>([\s\S]*?)<\/(?:lead|blockquote|quote)>/i,
+  );
+
+  if (leadMatch && leadMatch[1]) {
+    const fullLead = stripHtmlAndEntities(leadMatch[1])
+      .replace(/https?:\/\/[^\s)]+/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (fullLead) return fullLead;
+  }
+
+  const rawText =
+    post?.excerpt || post?.lead || post?.summary || cleanedStart || "";
+
+  const cleanText = stripHtmlAndEntities(rawText)
+    .replace(/https?:\/\/[^\s)]+/gi, "")
+    .replace(/[#*_`>~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return cleanText.length > maxLength
+    ? cleanText.slice(0, maxLength).replace(/\s+\S*$/, "") + "…"
+    : cleanText;
+}
+
+module.exports = {
+  generatePostExcerpt,
+  stripHtmlAndEntities,
+  truncateToWord,
+  extractFullLeadOrFallback,
+};

@@ -4,6 +4,7 @@ const path = require("path");
 const sharp = require("sharp");
 const { createLog } = require("../systemLog");
 const { Post } = require("../db");
+const { extractFullLeadOrFallback } = require("../excerptHelper");
 
 const FB_GRAPH_VERSION = "v21.0";
 const fbApi = `https://graph.facebook.com/${FB_GRAPH_VERSION}/`;
@@ -18,29 +19,17 @@ function escapePango(unsafe) {
 }
 
 /**
- * Buduje treść zajawki posta:
- * - includeLink = false (Etap 1: pierwsze 45 min bez URL-a dla pełnego zasięgu)
- * - includeLink = true  (Etap 2: aktualizacja posta z klikalnym linkiem do udostępniania dalej)
+ * Buduje treść zajawki posta na Facebooka:
+ * - Jeśli artykuł posiada blok <lead> lub <blockquote> na początku -> bierze go w CAŁOŚCI bez ucinania.
+ * - W przeciwnym razie pobiera pierwsze maxLength znaków (domyślnie 600) do końca pełnego słowa.
  */
+// tools/publishers/facebook_clever.js -> uproszczona funkcja buildPostCaption
 function buildPostCaption(
   post,
   { includeLink = false, postUrl = "" } = {},
-  maxLength = 280,
+  maxLength = 600,
 ) {
-  const rawText =
-    post.excerpt || post.lead || post.summary || post.content || "";
-
-  const cleanText = String(rawText)
-    .replace(/<[^>]*>/g, " ")
-    .replace(/https?:\/\/[^\s)]+/gi, "")
-    .replace(/[#*_`>~]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  const shortened =
-    cleanText.length > maxLength
-      ? cleanText.slice(0, maxLength).replace(/\s+\S*$/, "") + "…"
-      : cleanText;
+  const shortened = extractFullLeadOrFallback(post, maxLength);
 
   const bodyPart = shortened
     ? `${post.title}\n\n${shortened}`
@@ -179,7 +168,7 @@ async function publishPostToFacebook(post, req) {
 
     const imageBuffer = await prepareFacebookImage(post);
     const imageBlob = new Blob([imageBuffer], { type: "image/png" });
-    const caption = buildPostCaption(post, { includeLink: false }, 280);
+    const caption = buildPostCaption(post, { includeLink: false });
 
     const formData = new FormData();
     formData.append("source", imageBlob, `post-${post._id}.png`);
@@ -281,11 +270,7 @@ async function injectDelayedFacebookLinks() {
       const baseUrl =
         post.fbBaseUrl || process.env.APP_URL || "https://poleopinii.pl";
       const postUrl = `${baseUrl.replace(/\/+$/, "")}/posts/${post._id}`;
-      const updatedMessage = buildPostCaption(
-        post,
-        { includeLink: true, postUrl },
-        280,
-      );
+      const updatedMessage = buildPostCaption(post, { includeLink: true, postUrl });
 
       const response = await fetch(fbApi + `${post.fbPostId}`, {
         method: "POST",

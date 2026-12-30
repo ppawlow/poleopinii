@@ -3,6 +3,7 @@ const path = require("path");
 const sharp = require("sharp");
 const { createLog } = require("../systemLog");
 const { Post } = require("../db");
+const { extractFullLeadOrFallback } = require("../excerptHelper");
 
 const FB_GRAPH_VERSION = "v21.0";
 const fbApi = `https://graph.facebook.com/${FB_GRAPH_VERSION}/`;
@@ -15,26 +16,23 @@ function escapePango(unsafe) {
     .replace(/>/g, "&gt;");
 }
 
-function buildPostCaption(post, maxLength = 280) {
-  const rawText = post.excerpt || post.lead || post.summary || post.content || "";
+// tools/publishers/facebook_comm.js -> uproszczona funkcja buildPostCaption
+function buildPostCaption(post, maxLength = 600) {
+  const shortened = extractFullLeadOrFallback(post, maxLength);
 
-  const cleanText = String(rawText)
-    .replace(/<[^>]*>/g, " ")
-    .replace(/https?:\/\/[^\s)]+/gi, "")
-    .replace(/[#*_`>~]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  if (!cleanText) {
-    return post.title + "\n\n👇 Link do całego artykułu znajdziesz w pierwszym komentarzu.";
+  if (!shortened) {
+    return (
+      post.title +
+      "\n\n👇 Link do całego artykułu znajdziesz w pierwszym komentarzu."
+    );
   }
 
-  const shortened =
-    cleanText.length > maxLength
-      ? cleanText.slice(0, maxLength).replace(/\s+\S*$/, "") + "…"
-      : cleanText;
-
-  return post.title + "\n\n" + shortened + "\n\n👇 Cały tekst i dyskusja w linku w komentarzu.";
+  return (
+    post.title +
+    "\n\n" +
+    shortened +
+    "\n\n👇 Cały tekst i dyskusja w linku w komentarzu."
+  );
 }
 
 async function prepareFacebookImage(post) {
@@ -151,7 +149,7 @@ async function publishPostToFacebook(post, req) {
 
     const imageBuffer = await prepareFacebookImage(post);
     const imageBlob = new Blob([imageBuffer], { type: "image/png" });
-    const caption = buildPostCaption(post, 280);
+    const caption = buildPostCaption(post);
 
     const formData = new FormData();
     formData.append("source", imageBlob, "post-" + post._id + ".png");
