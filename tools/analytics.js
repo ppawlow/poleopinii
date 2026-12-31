@@ -796,6 +796,7 @@ async function getTopPopularPosts(limit = 15, onlyPublic = false) {
         authorId: 1,
         authorName: { $ifNull: ["$authorDoc.name", "$author"] },
         authorAlias: { $ifNull: ["$authorDoc.alias", null] },
+        authorAvatar: { $ifNull: ["$authorDoc.avatarUrl", "$authorAvatar"] },
       },
     },
   ]);
