@@ -20,7 +20,7 @@ mixin adminSection(panelId, iconClass, titleText, titleColor, badgeText, badgeCl
 block content
     - var hasReports = reports && reports.length > 0
     - var topPostsList = (analytics && analytics.topPosts) || []
-    - var topPostsBadge = topPostsList.length > 0 ? `Top ${topPostsList.length} (lider: ${(topPostsList[0].viewsCount || 0).toLocaleString('pl-PL')} wyśw.)` : '0 artykułów'
+    - var topPostsBadge = topPostsList.length > 0 ? `Top ${topPostsList.length} (lider: ${(topPostsList[0].popularityScore || 0).toLocaleString('pl-PL')} pkt)` : '0 artykułów'
 
     .main-container
         aside.left-sidebar

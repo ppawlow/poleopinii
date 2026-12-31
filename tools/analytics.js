@@ -415,43 +415,10 @@ async function getAnalyticsSummary(days = 30) {
     },
   );
 
-  // Ranking Top 15 artykułów według liczby potwierdzonych wyświetleń
+// tools/analytics.js -> wewnątrz getAnalyticsSummary
   let topPosts = [];
   try {
-    const Post = mongoose.model("Post");
-    topPosts = await Post.aggregate([
-      {
-        $match: {
-          isAbuseReport: { $ne: true },
-          isFactCheckReport: { $ne: true },
-          viewsCount: { $gt: 0 },
-        },
-      },
-      { $sort: { viewsCount: -1, createdAt: -1 } },
-      { $limit: 15 },
-      {
-        $lookup: {
-          from: "users",
-          localField: "authorId",
-          foreignField: "_id",
-          as: "authorDoc",
-        },
-      },
-      { $unwind: { path: "$authorDoc", preserveNullAndEmptyArrays: true } },
-      {
-        $project: {
-          title: 1,
-          visibility: 1,
-          createdAt: 1,
-          viewsCount: { $ifNull: ["$viewsCount", 0] },
-          likesCount: { $size: { $ifNull: ["$likedBy", []] } },
-          commentsCount: { $size: { $ifNull: ["$comments", []] } },
-          authorId: 1,
-          authorName: { $ifNull: ["$authorDoc.name", "$author"] },
-          authorAlias: { $ifNull: ["$authorDoc.alias", null] },
-        },
-      },
-    ]);
+    topPosts = await getTopPopularPosts(15, false);
   } catch (err) {
     console.error("[ANALYTICS TOP POSTS ERROR]:", err.message);
   }
@@ -778,11 +745,68 @@ async function recordPostView(req, postId) {
   await Post.updateOne(filter, { $inc: { viewsCount: 1 } });
 }
 
+// tools/analytics.js -> nowa funkcja pomocnicza (dodaj przed getAnalyticsSummary)
+async function getTopPopularPosts(limit = 15, onlyPublic = false) {
+  const Post = mongoose.model("Post");
+  const matchFilter = {
+    isAbuseReport: { $ne: true },
+    isFactCheckReport: { $ne: true },
+  };
+
+  if (onlyPublic) {
+    matchFilter.visibility = "public";
+    matchFilter.isModeratorLocked = { $ne: true };
+  }
+
+  return Post.aggregate([
+    { $match: matchFilter },
+    {
+      $addFields: {
+        safeViews: { $ifNull: ["$viewsCount", 0] },
+        safeLikes: { $size: { $ifNull: ["$likedBy", []] } },
+      },
+    },
+    {
+      $addFields: {
+        popularityScore: { $add: ["$safeViews", "$safeLikes"] },
+      },
+    },
+    { $match: { popularityScore: { $gt: 0 } } },
+    { $sort: { popularityScore: -1, safeLikes: -1, createdAt: -1 } },
+    { $limit: limit },
+    {
+      $lookup: {
+        from: "users",
+        localField: "authorId",
+        foreignField: "_id",
+        as: "authorDoc",
+      },
+    },
+    { $unwind: { path: "$authorDoc", preserveNullAndEmptyArrays: true } },
+    {
+      $project: {
+        title: 1,
+        content: 1,
+        visibility: 1,
+        createdAt: 1,
+        viewsCount: "$safeViews",
+        likesCount: "$safeLikes",
+        popularityScore: 1,
+        commentsCount: { $size: { $ifNull: ["$comments", []] } },
+        authorId: 1,
+        authorName: { $ifNull: ["$authorDoc.name", "$author"] },
+        authorAlias: { $ifNull: ["$authorDoc.alias", null] },
+      },
+    },
+  ]);
+}
+
 
 module.exports = {
   DailyStats,
   trafficAnalyticsMiddleware,
   getAnalyticsSummary,
+  getTopPopularPosts,
   getTodayWarsawKey,
   backfillDailyStatsFromLogs,
   recordAiTokens,
@@ -790,5 +814,4 @@ module.exports = {
   unbanIpFromCache,
   recordConfirmedPageview,
   recordPostView,
-
 };

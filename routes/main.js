@@ -72,9 +72,13 @@ async function getMainSidebarData(req) {
     .limit(maxTopics)
     .lean();
 
+  const { getTopPopularPosts } = require("../tools/analytics");
+  const popularPosts = await getTopPopularPosts(5, true);
+
   return {
     followingList: userFollowingIds.map((id) => id.toString()),
     followingProfiles,
+    popularPosts,
     helpPosts,
     dailyTopics,
   };
