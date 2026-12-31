@@ -11,8 +11,8 @@ if popularPosts && popularPosts.length > 0
                 .accordion-header.news-topic-header(style="align-items: flex-start;")
                     div(style="min-width: 0; flex: 1;")
                         div(style="font-size: 11.5px; font-weight: 600; color: var(--text-muted); margin-bottom: 4px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;")
-                            span(style="color: #e5a93c; font-weight: 800;") ##{idx + 1}
-                            span •
+                            //span(style="color: #e5a93c; font-weight: 800;") ##{idx + 1}
+                            //span •
                             img(src=(item.authorAvatar || DEFAULT_ASSETS.avatar) alt="" style="width: 20px; height: 20px; border-radius: 50%; object-fit: cover; flex-shrink: 0;")
                             span #{item.authorName}
                         h3.news-topic-title #{item.title || 'Wpis bez tytułu'}
