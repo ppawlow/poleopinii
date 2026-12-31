@@ -22,7 +22,7 @@ div(style="font-family: sans-serif;")
                         - var visIcon = item.visibility === 'public' ? '🌐' : (item.visibility === 'restricted' ? '👥' : (item.visibility === 'editors' ? '📝' : (item.visibility === 'users' ? '📢' : '🔒')))
                         - var scoreVal = item.popularityScore != null ? item.popularityScore : ((item.viewsCount || 0) + (item.likesCount || 0))
                         tr
-                            td(style="padding: 10px 12px; text-align: center; font-weight: 700; color: var(--text-main); white-space: nowrap;" data-order=idx) #{idx}
+                            td(style="padding: 10px 12px; text-align: center; font-weight: 700; color: var(--text-main); white-space: nowrap;" data-order=idx) #{medal}
                             td(style="padding: 10px 12px; max-width: 280px;")
                                 a(href=`/posts/${item._id}` style="font-weight: 600; color: #1877f2; text-decoration: none; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title=item.title)
 
@@ -35,8 +35,6 @@ div(style="font-family: sans-serif;")
                                             | #{item.authorName}
                                     else
                                         | #{item.authorName}
-                                else
-                                    | #{item.authorName}
                             td(style="padding: 10px 12px; text-align: center;" title=item.visibility data-order=item.visibility) #{visIcon}
                             td(style="padding: 10px 12px; text-align: center; font-weight: 800; color: #bc2525; font-size: 14px;" data-order=scoreVal)
                                 | #{scoreVal.toLocaleString('pl-PL')}
