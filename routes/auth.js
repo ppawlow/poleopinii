@@ -5,7 +5,7 @@ const path = require("path");
 const fsPromises = require("fs").promises;
 const sharp = require("sharp");
 
-const { SALT_ROUNDS, PASSWORD_REGEX, isDevelopment } = require("../config");
+const { SALT_ROUNDS, PASSWORD_REGEX,   OAUTH_CONFIG, isDevelopment } = require("../config");
 const { User, createLog, canonicalizeEmail } = require("../tools/db");
 const { isUser, isGuest } = require("../tools/security");
 const {
@@ -361,6 +361,9 @@ function buildOAuthRedirectUri(req, callbackPath) {
 
 // --- GOOGLE ---
 function getGoogleAuth(req, res) {
+  if (!OAUTH_CONFIG?.GOOGLE_ENABLED) {
+  return res.redirect("/auth/login");
+  }
   if (!process.env.GOOGLE_CLIENT_ID) {
     console.error("[GOOGLE OAUTH CONFIG ERROR]: Brak GOOGLE_CLIENT_ID w .env");
     return res.redirect("/auth/login?error=server");
@@ -384,6 +387,10 @@ function getGoogleAuth(req, res) {
 }
 
 async function getGoogleCallback(req, res) {
+  if (!OAUTH_CONFIG?.GOOGLE_ENABLED) {
+    return res.redirect("/auth/login");
+  }
+
   const { code, state } = req.query;
   if (!code || !state || state !== req.session.oauthState) {
     return res.redirect("/auth/login?error=invalid_token");
@@ -427,6 +434,10 @@ async function getGoogleCallback(req, res) {
 }
 
 async function getFacebookCallback(req, res) {
+  if (!OAUTH_CONFIG?.FACEBOOK_ENABLED) {
+    return res.redirect("/auth/login");
+  }
+
   const { code, state } = req.query;
   if (!code || !state || state !== req.session.oauthState) {
     return res.redirect("/auth/login?error=invalid_token");
@@ -481,6 +492,9 @@ async function getFacebookCallback(req, res) {
 
 // --- FACEBOOK ---
 function getFacebookAuth(req, res) {
+  if (!OAUTH_CONFIG?.FACEBOOK_ENABLED) {
+    return res.redirect("/auth/login");
+  }
   if (!process.env.FB_APP_ID) {
     console.error("[FB OAUTH CONFIG ERROR]: Brak FB_APP_ID w .env");
     return res.redirect("/auth/login?error=server");

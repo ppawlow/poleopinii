@@ -44,6 +44,7 @@ const {
   RECAPTCHA_SITE_KEY,
   SHARE_PLATFORMS,
   SERVICE_SOCIALS,
+  OAUTH_CONFIG,
   useRecaptcha,
   facebook_domain_verification,
 } = require("./config");
@@ -276,6 +277,7 @@ app.use(async (req, res, next) => {
     feedView,
     SHARE_PLATFORMS,
     SERVICE_SOCIALS,
+    OAUTH_CONFIG,
     getProfileUrl: User.getProfileUrl,
   };
   next();

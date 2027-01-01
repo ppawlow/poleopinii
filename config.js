@@ -99,7 +99,12 @@ POST_VISIBILITY: ["public", "restricted", "private", "editors", "users"],
     // Maksymalna liczba tematów zapisywanych w prawym panelu
     MAX_TOPICS: 10,
   },
-
+  
+  OAUTH_CONFIG: {
+    GOOGLE_ENABLED: false,
+    FACEBOOK_ENABLED: false,
+  },
+  
   // MATRYCA UPRAWNIEŃ W ZAKRESIE PUBLIKACJI
   POST_PERMISSIONS: {
     public: {

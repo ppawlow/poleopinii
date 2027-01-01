@@ -37,17 +37,22 @@ block content
                 div(style="text-align: center; margin-top: 10px;")
                     a(href="/auth/forgot-password" style="text-decoration: none; color: #1877f2; font-size: 13px;") Zapomniałeś hasła?
 
-                //- views/login.pug -> dodaj pod przyciskiem "Zaloguj się"
-                div(style="display: flex; flex-direction: column; gap: 10px; margin-top: 14px;")
-                    a(href="/auth/google" style="display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px; border: 1px solid var(--border-input); border-radius: 6px; background: var(--bg-card); color: var(--text-main); text-decoration: none; font-weight: 600; font-size: 14px;")
-                        i.fa-brands.fa-google(style="color: #db4437; font-size: 16px;")
-                        | Kontynuuj przez Google
+                - var showGoogleAuth = !OAUTH_CONFIG || OAUTH_CONFIG.GOOGLE_ENABLED !== false
+                - var showFacebookAuth = !OAUTH_CONFIG || OAUTH_CONFIG.FACEBOOK_ENABLED !== false
 
-                    a(href="/auth/facebook" style="display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px; border: none; border-radius: 6px; background: #1877f2; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px;")
-                        i.fa-brands.fa-facebook(style="font-size: 16px;")
-                        | Kontynuuj przez Facebooka
+                if showGoogleAuth || showFacebookAuth
+                    div(style="display: flex; flex-direction: column; gap: 10px; margin-top: 14px;")
+                        if showGoogleAuth
+                            a(href="/auth/google" style="display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px; border: 1px solid var(--border-input); border-radius: 6px; background: var(--bg-card); color: var(--text-main); text-decoration: none; font-weight: 600; font-size: 14px;")
+                                i.fa-brands.fa-google(style="color: #db4437; font-size: 16px;")
+                                | Kontynuuj przez Google
+
+                        if showFacebookAuth
+                            a(href="/auth/facebook" style="display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px; border: none; border-radius: 6px; background: #1877f2; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px;")
+                                i.fa-brands.fa-facebook(style="font-size: 16px;")
+                                | Kontynuuj przez Facebooka
             hr
-            
+
             div(style="text-align: center; margin-top: 15px;")
                 p(style="font-size: 14px; color: var(--text-muted); margin-bottom: 10px;") Nie masz jeszcze konta?
                 a.register-submit(href="/auth/register" style="text-decoration: none; display: block; text-align: center; line-height: 24px;") Utwórz nowe konto
