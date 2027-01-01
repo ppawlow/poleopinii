@@ -19,6 +19,11 @@ block content
                 .admin-alert-box.is-danger(style="margin-bottom: 12px; font-size: 13px;")
 
                     | ⚠️ #{customErrorMessage || 'Wystąpił błąd walidacji danych.'}
+                    
+            if error === 'oauth_no_email'
+                .admin-alert-box.is-danger(style="margin-bottom: 12px; font-size: 13px;") ⚠️ Dostawca logowania (Facebook/Google) nie udostępnił adresu e-mail. Zarejestruj się tradycyjnie lub udostępnij adres e-mail w ustawieniach konta.
+            if error === 'server'
+                .admin-alert-box.is-danger(style="margin-bottom: 12px; font-size: 13px;") ⚠️ Wystąpił błąd podczas komunikacji z dostawcą logowania. Spróbuj ponownie.
 
             form#registerForm(data-csrf=csrfToken autocomplete="off" style="display: flex; flex-direction: column;")
                 input(type="hidden" name="_csrf" value=csrfToken)
@@ -51,7 +56,16 @@ block content
                             a(href="/polityka-prywatnosci" target="_blank" style="color: #1877f2; font-weight: bold; text-decoration: underline;") Polityki Prywatności*
 
                 button.register-submit(type="submit" style="margin-top: 4px;") Zarejestruj się
-            
+                
+                div(style="display: flex; flex-direction: column; gap: 10px; margin-top: 14px;")
+                    a(href="/auth/google" style="display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px; border: 1px solid var(--border-input); border-radius: 6px; background: var(--bg-card); color: var(--text-main); text-decoration: none; font-weight: 600; font-size: 14px;")
+                        i.fa-brands.fa-google(style="color: #db4437; font-size: 16px;")
+                        | Kontynuuj przez Google
+
+                    a(href="/auth/facebook" style="display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px; border: none; border-radius: 6px; background: #1877f2; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px;")
+                        i.fa-brands.fa-facebook(style="font-size: 16px;")
+                        | Kontynuuj przez Facebooka
+
             hr
             
             div(style="text-align: center; margin-top: 15px;")
