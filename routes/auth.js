@@ -1,6 +1,9 @@
 const express = require("express");
 const bcrypt = require("bcrypt");
 const crypto = require("crypto");
+const path = require("path");
+const fsPromises = require("fs").promises;
+const sharp = require("sharp");
 
 const { SALT_ROUNDS, PASSWORD_REGEX, isDevelopment } = require("../config");
 const { User, createLog, canonicalizeEmail } = require("../tools/db");
@@ -350,55 +353,6 @@ function getForgotPassword(req, res) {
   });
 }
 
-async function finalizeOAuthLogin(req, res, { email, name, provider }) {
-  if (!email) {
-    return res.redirect("/auth/login?error=oauth_no_email");
-  }
-
-  const targetNormalizedEmail = canonicalizeEmail(email);
-  let user = await User.findOne({ normalizedEmail: targetNormalizedEmail });
-
-  if (!user) {
-    // Nowy użytkownik -> tworzymy konto z losowym hasłem i zweryfikowanym adresem e-mail
-    const randomPassword = crypto.randomBytes(32).toString("hex");
-    const hashedPassword = await bcrypt.hash(randomPassword, SALT_ROUNDS);
-    const safeName = (name || email.split("@")[0]).trim().slice(0, 70);
-
-    user = await User.create({
-      name: safeName,
-      email: email.trim(),
-      normalizedEmail: targetNormalizedEmail,
-      password: hashedPassword,
-      isVerified: true,
-      verificationTransferStatus: "pending_submission",
-      allowPrivateEmails: false,
-    });
-
-    await createLog(
-      req,
-      `Utworzono konto przez ${provider}: ${user.email}`,
-      user.email,
-    );
-  } else {
-    if (!user.isVerified) {
-      user.isVerified = true;
-      await user.save();
-    }
-    await createLog(
-      req,
-      `Zalogowano pomyślnie przez ${provider}`,
-      user.email,
-    );
-  }
-
-  return req.session.regenerate((err) => {
-    if (err) return res.redirect("/auth/login?error=server");
-    req.session.user = { id: user._id };
-    res.clearCookie("feedView", { path: "/" });
-    return req.session.save(() => res.redirect("/"));
-  });
-}
-
 function buildOAuthRedirectUri(req, callbackPath) {
   const host = req.get("host");
   const protocol = host && host.includes("localhost") ? "http" : "https";
@@ -463,34 +417,13 @@ async function getGoogleCallback(req, res) {
     return finalizeOAuthLogin(req, res, {
       email: profile.email,
       name: profile.name,
+      pictureUrl: profile.picture,
       provider: "Google",
     });
   } catch (err) {
     console.error("Błąd logowania Google OAuth:", err);
     return res.redirect("/auth/login?error=server");
   }
-}
-
-// --- FACEBOOK ---
-function getFacebookAuth(req, res) {
-  if (!process.env.FB_APP_ID) {
-    console.error("[FB OAUTH CONFIG ERROR]: Brak FB_APP_ID w .env");
-    return res.redirect("/auth/login?error=server");
-  }
-  const state = crypto.randomBytes(24).toString("hex");
-  req.session.oauthState = state;
-
-  const redirectUri = buildOAuthRedirectUri(req, "/auth/facebook/callback");
-  const params = new URLSearchParams({
-    client_id: process.env.FB_APP_ID,
-    redirect_uri: redirectUri,
-    state,
-    scope: "email,public_profile",
-  });
-
-  req.session.save(() => {
-    res.redirect(`${FB_DIALOG_URL}?${params.toString()}`);
-  });
 }
 
 async function getFacebookCallback(req, res) {
@@ -517,7 +450,7 @@ async function getFacebookCallback(req, res) {
     }
 
     const profileParams = new URLSearchParams({
-      fields: "id,name,email",
+      fields: "id,name,email,picture.type(large)",
       access_token: tokenData.access_token,
     });
     const profileRes = await fetch(`${FB_ME_URL}?${profileParams.toString()}`);
@@ -527,13 +460,153 @@ async function getFacebookCallback(req, res) {
       return res.redirect("/auth/login?error=server");
     }
 
+    const fbPictureUrl =
+      profile.picture &&
+      profile.picture.data &&
+      !profile.picture.data.is_silhouette
+        ? profile.picture.data.url
+        : null;
+
     return finalizeOAuthLogin(req, res, {
       email: profile.email,
       name: profile.name,
+      pictureUrl: fbPictureUrl,
       provider: "Facebook",
     });
   } catch (err) {
     console.error("Błąd logowania Facebook OAuth:", err);
     return res.redirect("/auth/login?error=server");
+  }
+}
+
+// --- FACEBOOK ---
+function getFacebookAuth(req, res) {
+  if (!process.env.FB_APP_ID) {
+    console.error("[FB OAUTH CONFIG ERROR]: Brak FB_APP_ID w .env");
+    return res.redirect("/auth/login?error=server");
+  }
+  const state = crypto.randomBytes(24).toString("hex");
+  req.session.oauthState = state;
+
+  const redirectUri = buildOAuthRedirectUri(req, "/auth/facebook/callback");
+  const params = new URLSearchParams({
+    client_id: process.env.FB_APP_ID,
+    redirect_uri: redirectUri,
+    state,
+    scope: "email,public_profile",
+  });
+
+  req.session.save(() => {
+    res.redirect(`${FB_DIALOG_URL}?${params.toString()}`);
+  });
+}
+
+
+async function finalizeOAuthLogin(
+  req,
+  res,
+  { email, name, pictureUrl, provider },
+) {
+  if (!email) {
+    return res.redirect("/auth/login?error=oauth_no_email");
+  }
+
+  const targetNormalizedEmail = canonicalizeEmail(email);
+  let user = await User.findOne({ normalizedEmail: targetNormalizedEmail });
+
+  if (!user) {
+    const randomPassword = crypto.randomBytes(32).toString("hex");
+    const hashedPassword = await bcrypt.hash(randomPassword, SALT_ROUNDS);
+    const safeName = (name || email.split("@")[0]).trim().slice(0, 70);
+    const savedAvatarUrl = await downloadAndSaveOAuthAvatar(pictureUrl);
+
+    user = await User.create({
+      name: safeName,
+      email: email.trim(),
+      normalizedEmail: targetNormalizedEmail,
+      password: hashedPassword,
+      avatarUrl: savedAvatarUrl || "/uploads/default-avatar.png",
+      isVerified: true,
+      verificationTransferStatus: "pending_submission",
+      allowPrivateEmails: false,
+    });
+
+    await createLog(
+      req,
+      `Utworzono konto przez ${provider}: ${user.email}`,
+      user.email,
+    );
+  } else {
+    let needsSave = false;
+
+    if (!user.isVerified) {
+      user.isVerified = true;
+      needsSave = true;
+    }
+
+    // Jeśli użytkownik ma nadal domyślny awatar, uzupełniamy go zdjęciem z Google/Facebooka
+    const hasDefaultAvatar =
+      !user.avatarUrl || user.avatarUrl === "/uploads/default-avatar.png";
+    if (hasDefaultAvatar && pictureUrl) {
+      const savedAvatarUrl = await downloadAndSaveOAuthAvatar(pictureUrl);
+      if (savedAvatarUrl) {
+        user.avatarUrl = savedAvatarUrl;
+        needsSave = true;
+      }
+    }
+
+    if (needsSave) {
+      await user.save();
+    }
+
+    await createLog(
+      req,
+      `Zalogowano pomyślnie przez ${provider}`,
+      user.email,
+    );
+  }
+
+  return req.session.regenerate((err) => {
+    if (err) return res.redirect("/auth/login?error=server");
+    req.session.user = { id: user._id };
+    res.clearCookie("feedView", { path: "/" });
+    return req.session.save(() => res.redirect("/"));
+  });
+}
+
+// routes/auth.js -> helper pobierający obrazek z URL i zapisujący lokalnie w /public/uploads/avatars
+async function downloadAndSaveOAuthAvatar(pictureUrl) {
+  if (!pictureUrl || typeof pictureUrl !== "string") return null;
+
+  try {
+    const response = await fetch(pictureUrl, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return null;
+
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.startsWith("image/")) return null;
+
+    const arrayBuffer = await response.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+
+    // Ochrona przed zbyt dużymi plikami (max 5 MB)
+    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) return null;
+
+    const avatarsDir = path.join(__dirname, "../public/uploads/avatars");
+    await fsPromises.mkdir(avatarsDir, { recursive: true });
+
+    const fileName = `oauth-avatar-${Date.now()}-${Math.round(Math.random() * 1e9)}.webp`;
+    const targetPath = path.join(avatarsDir, fileName);
+
+    await sharp(buffer)
+      .resize(256, 256, { fit: "cover" })
+      .webp({ quality: 85 })
+      .toFile(targetPath);
+
+    return `/uploads/avatars/${fileName}`;
+  } catch (err) {
+    console.warn("[OAUTH AVATAR WARNING] Nie udało się pobrać awatara:", err.message);
+    return null;
   }
 }
