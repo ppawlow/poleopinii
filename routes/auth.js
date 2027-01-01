@@ -399,15 +399,22 @@ async function finalizeOAuthLogin(req, res, { email, name, provider }) {
   });
 }
 
+function buildOAuthRedirectUri(req, callbackPath) {
+  const host = req.get("host");
+  const protocol = host && host.includes("localhost") ? "http" : "https";
+  return `${protocol}://${host}${callbackPath}`;
+}
+
 // --- GOOGLE ---
 function getGoogleAuth(req, res) {
   if (!process.env.GOOGLE_CLIENT_ID) {
+    console.error("[GOOGLE OAUTH CONFIG ERROR]: Brak GOOGLE_CLIENT_ID w .env");
     return res.redirect("/auth/login?error=server");
   }
   const state = crypto.randomBytes(24).toString("hex");
   req.session.oauthState = state;
 
-  const redirectUri = `${req.protocol}://${req.get("host")}/auth/google/callback`;
+  const redirectUri = buildOAuthRedirectUri(req, "/auth/google/callback");
   const params = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID,
     redirect_uri: redirectUri,
@@ -430,7 +437,7 @@ async function getGoogleCallback(req, res) {
   delete req.session.oauthState;
 
   try {
-    const redirectUri = `${req.protocol}://${req.get("host")}/auth/google/callback`;
+    const redirectUri = buildOAuthRedirectUri(req, "/auth/google/callback");
     const tokenRes = await fetch(GOOGLE_TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -444,6 +451,7 @@ async function getGoogleCallback(req, res) {
     });
     const tokenData = await tokenRes.json();
     if (!tokenData.access_token) {
+      console.error("[GOOGLE OAUTH TOKEN ERROR]:", tokenData);
       return res.redirect("/auth/login?error=server");
     }
 
@@ -466,12 +474,13 @@ async function getGoogleCallback(req, res) {
 // --- FACEBOOK ---
 function getFacebookAuth(req, res) {
   if (!process.env.FB_APP_ID) {
+    console.error("[FB OAUTH CONFIG ERROR]: Brak FB_APP_ID w .env");
     return res.redirect("/auth/login?error=server");
   }
   const state = crypto.randomBytes(24).toString("hex");
   req.session.oauthState = state;
 
-  const redirectUri = `${req.protocol}://${req.get("host")}/auth/facebook/callback`;
+  const redirectUri = buildOAuthRedirectUri(req, "/auth/facebook/callback");
   const params = new URLSearchParams({
     client_id: process.env.FB_APP_ID,
     redirect_uri: redirectUri,
@@ -492,7 +501,7 @@ async function getFacebookCallback(req, res) {
   delete req.session.oauthState;
 
   try {
-    const redirectUri = `${req.protocol}://${req.get("host")}/auth/facebook/callback`;
+    const redirectUri = buildOAuthRedirectUri(req, "/auth/facebook/callback");
     const tokenParams = new URLSearchParams({
       client_id: process.env.FB_APP_ID,
       client_secret: process.env.FB_APP_SECRET,
@@ -503,6 +512,7 @@ async function getFacebookCallback(req, res) {
     const tokenRes = await fetch(`${FB_TOKEN_URL}?${tokenParams.toString()}`);
     const tokenData = await tokenRes.json();
     if (!tokenData.access_token) {
+      console.error("[FB OAUTH TOKEN ERROR]:", tokenData);
       return res.redirect("/auth/login?error=server");
     }
 
@@ -512,6 +522,10 @@ async function getFacebookCallback(req, res) {
     });
     const profileRes = await fetch(`${FB_ME_URL}?${profileParams.toString()}`);
     const profile = await profileRes.json();
+    if (!profile.id) {
+      console.error("[FB OAUTH PROFILE ERROR]:", profile);
+      return res.redirect("/auth/login?error=server");
+    }
 
     return finalizeOAuthLogin(req, res, {
       email: profile.email,

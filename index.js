@@ -23,6 +23,8 @@ server.listen(PORT_APP, async () => {
   const cron = require("node-cron");
   const { injectDelayedFacebookLinks } = require("./tools/publishers/facebook");
   cron.schedule("*/5 * * * *", () => {
-    injectDelayedFacebookLinks();
+    if (typeof injectDelayedFacebookLinks === "function") {
+      await injectDelayedFacebookLinks();
+    }
   });
 });
