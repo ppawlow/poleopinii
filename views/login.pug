@@ -33,6 +33,10 @@ block content
                     i.fa-regular.fa-eye#toggleLoginPassword(style="position: absolute; right: 12px; top: 14px; cursor: pointer; color: var(--text-muted);")
 
                 button.login-submit(type="submit") Zaloguj się
+                
+                div(style="text-align: center; margin-top: 10px;")
+                    a(href="/auth/forgot-password" style="text-decoration: none; color: #1877f2; font-size: 13px;") Zapomniałeś hasła?
+
                 //- views/login.pug -> dodaj pod przyciskiem "Zaloguj się"
                 div(style="display: flex; flex-direction: column; gap: 10px; margin-top: 14px;")
                     a(href="/auth/google" style="display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px; border: 1px solid var(--border-input); border-radius: 6px; background: var(--bg-card); color: var(--text-main); text-decoration: none; font-weight: 600; font-size: 14px;")
@@ -42,10 +46,6 @@ block content
                     a(href="/auth/facebook" style="display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px; border: none; border-radius: 6px; background: #1877f2; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px;")
                         i.fa-brands.fa-facebook(style="font-size: 16px;")
                         | Kontynuuj przez Facebooka
-                
-                div(style="text-align: center; margin-top: 10px;")
-                    a(href="/auth/forgot-password" style="text-decoration: none; color: #1877f2; font-size: 13px;") Zapomniałeś hasła?
-
             hr
             
             div(style="text-align: center; margin-top: 15px;")
